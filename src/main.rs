@@ -12,6 +12,13 @@ use std::error::Error;
 fn main() -> Result<(), Box<dyn Error>> {
     match std::env::args().nth(1).as_deref() {
         Some("status") => device::status()?,
+        Some("brightness") => {
+            let mut args = std::env::args().skip(2);
+            match (args.next(), args.next()) {
+                (Some(value), None) => device::brightness::set(&value)?,
+                _ => return Err("Usage: m55-control brightness <0-100>".into()),
+            }
+        }
         Some("side") => {
             let side = match std::env::args().nth(2).as_deref() {
                 Some("left") => Side::Left,
@@ -43,7 +50,9 @@ fn main() -> Result<(), Box<dyn Error>> {
             };
             preview(&[stage(dpi, indicator)?], color(logo)?)?;
         }
-        _ => println!("Usage: m55-control <status|monitor|game|watch|preview|cycle|side>"),
+        _ => {
+            println!("Usage: m55-control <status|monitor|game|brightness|watch|preview|cycle|side>")
+        }
     }
     Ok(())
 }

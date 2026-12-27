@@ -80,6 +80,23 @@ after a USB power cycle with the app closed. Stages 1 and 2 have not been
 power-cycle tested. This does not save the logo color or change the Windows
 profile. Run `status` to compare live DPI with stage DPI on stages 1–3.
 
+## Hardware brightness
+
+Exit iCUE and close the monitor. Open the **Game test** panel, enter a
+whole number from 0 to 100 in **Brightness (%)** and click **Set brightness**.
+The same setting controls the rear logo and the DPI indicator. **Refresh**
+reads the mouse without changing it.
+
+```powershell
+.\target\release\m55-control.exe brightness 25
+.\target\release\m55-control.exe status
+.\target\release\m55-control.exe brightness 100
+```
+
+The utility skips unchanged writes and verifies the result. On the tested
+M55 RGB PRO, 25% brightness survived a USB power cycle with the app closed.
+No background process is required.
+
 ## Logo lighting
 
 The rear logo and the DPI indicator use different controls. The monitor

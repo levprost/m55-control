@@ -1,4 +1,5 @@
 //! HID reports and commands specific to the Corsair M55 RGB PRO.
+pub(crate) mod brightness;
 pub(crate) mod dpi;
 use crate::profile::Stage;
 use hidapi::{HidApi, HidDevice};
@@ -120,10 +121,19 @@ pub(crate) fn select_side(side: Side) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-pub(crate) fn hardware_settings() -> Result<(dpi::Snapshot, Side), Box<dyn Error>> {
+pub(crate) struct HardwareSettings {
+    pub dpi: dpi::Snapshot,
+    pub side: Side,
+    pub brightness: Option<u16>,
+}
+
+pub(crate) fn hardware_settings() -> Result<HardwareSettings, Box<dyn Error>> {
     let mouse = hardware_mouse()?;
-    let side = read_side(&mouse)?;
-    Ok((dpi::read(&mouse, property(&mouse, 0x1e)?)?, side))
+    Ok(HardwareSettings {
+        side: read_side(&mouse)?,
+        dpi: dpi::read(&mouse, property(&mouse, 0x1e)?)?,
+        brightness: brightness::read(&mouse).ok(),
+    })
 }
 
 fn lighting(indicator: [u8; 3], logo: [u8; 3]) -> [u8; 12] {
@@ -179,6 +189,10 @@ pub(crate) fn status() -> Result<(), Box<dyn Error>> {
     if mode == 1 {
         let side = read_side(&mouse)?;
         println!("{side:?} primary + {side:?} side");
+        match brightness::read(&mouse) {
+            Ok(value) => println!("Brightness: {value}%"),
+            Err(error) => eprintln!("Brightness unavailable: {error}"),
+        }
     }
     if let Some(info) = hardware {
         println!("Stage indicator: {}", crate::profile::hex(info.indicator));
