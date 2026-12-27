@@ -11,8 +11,13 @@ Use stable Rust with the Windows MSVC toolchain.
 ```powershell
 cargo build --release --locked
 .\target\release\m55-control.exe status
+.\target\release\m55-control.exe monitor
 .\target\release\m55-control.exe watch
 ```
+
+With iCUE closed, `monitor` opens a native window showing the eight mouse
+buttons and their press counts. Close the window to restore hardware mode.
+The monitor also exits automatically after two minutes.
 
 Mode 1 is hardware mode. Mode 2 is software mode. The monitor waits for
 button reports from the mouse's vendor interface. Press Ctrl+C to exit.

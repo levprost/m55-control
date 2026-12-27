@@ -1,3 +1,4 @@
+mod monitor;
 use hidapi::{HidApi, HidDevice};
 use std::error::Error;
 use std::time::{Duration, Instant};
@@ -212,6 +213,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             let y = property(&mouse, 0x22)?;
             println!("M55 RGB PRO | mode {mode} | stage {index} | DPI {x} x {y}");
         }
+        Some("monitor") => monitor::run()?,
         Some("watch") => watch(&open_mouse(2)?, None, || Ok(()))?,
         Some("cycle") => {
             let mut args = std::env::args().skip(2);
@@ -233,7 +235,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             };
             preview(&open_mouse(1)?, &[stage(dpi, indicator)?], color(logo)?)?;
         }
-        _ => println!("Usage: m55-control <status|watch|preview|cycle>"),
+        _ => println!("Usage: m55-control <status|monitor|watch|preview|cycle>"),
     }
     Ok(())
 }

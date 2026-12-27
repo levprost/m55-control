@@ -48,6 +48,7 @@ name = "m55-control"
 version = "0.1.0"
 dependencies = [
  "hidapi",
+ "windows-sys",
 ]
 
 [[package]]
