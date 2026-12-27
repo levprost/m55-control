@@ -66,8 +66,16 @@ Raw Input comparison, both left side buttons appeared on the vendor interface
 but did not produce standard mouse button events. Games such as CS2 may miss
 these presses while the panel is open.
 
-Close M55 Control to return to hardware mode for games. In the factory
-right-handed mode the left side pair is active. The right pair is disabled.
+Close M55 Control to return to hardware mode for games. In a CS2 test after
+closing the panel and restarting the game, the right rear button bound to
+`Mouse4` and the right front button bound to `Mouse5`. This is consistent
+with left-handed mode. In the factory right-handed mode the left side pair
+is active. The right pair is disabled.
+
+With iCUE and M55 Control closed, hold both right side buttons for five
+seconds to select the left pair. Hold both left side buttons for five
+seconds to select the right pair. Release them after the LEDs flash red
+three times.
 See the [Corsair quick start guide](https://assets.corsair.com/image/upload/corsairmedia/sys_master/productcontent/49_001824_revAA_AP_M55_RGB_PRO_QSG.pdf).
 The utility does not inject input or interact with games.
 
