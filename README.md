@@ -61,8 +61,14 @@ Press the DPI button to advance. The same click limitations as preview apply.
 ## Scope
 
 The M55 reports all four side buttons separately on its second vendor HID
-interface in software mode. The monitor displays these events. Support for
-using all four buttons in games remains an open task.
+interface in software mode. The monitor displays these events. In a Windows
+Raw Input comparison, both left side buttons appeared on the vendor interface
+but did not produce standard mouse button events. Games such as CS2 may miss
+these presses while the panel is open.
+
+Close M55 Control to return to hardware mode for games. In the factory
+right-handed mode the left side pair is active. The right pair is disabled.
+See the [Corsair quick start guide](https://assets.corsair.com/image/upload/corsairmedia/sys_master/productcontent/49_001824_revAA_AP_M55_RGB_PRO_QSG.pdf).
 The utility does not inject input or interact with games.
 
 Protocol reference and button mapping from
