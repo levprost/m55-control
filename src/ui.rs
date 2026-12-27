@@ -2,7 +2,6 @@
 pub(crate) mod game;
 use crate::{
     device::Side,
-    primary::Primary,
     profile::{Profile, hex},
     session::{BUTTON_NAMES, Event, Session},
 };
@@ -18,8 +17,6 @@ const LEFT_PAIR: u32 = WM_APP + 2;
 const RIGHT_PAIR: u32 = WM_APP + 3;
 const RESUME: u32 = WM_APP + 4;
 const TOGGLE_SIDES: u32 = WM_APP + 5;
-const PRIMARY_LEFT: u32 = WM_APP + 6;
-const PRIMARY_RIGHT: u32 = WM_APP + 7;
 const CLASS: PCWSTR = w!("M55Control");
 
 fn wide(text: &str) -> Vec<u16> {
@@ -96,7 +93,6 @@ struct Panel {
     resume: HWND,
     side_toggle: HWND,
     sides: [HWND; 2],
-    primary: [HWND; 2],
 }
 
 impl Panel {
@@ -142,7 +138,7 @@ impl Panel {
         let side_toggle = control(
             window,
             w!("BUTTON"),
-            "Enable side selection for games (changes handedness)",
+            "Enable primary + side selection for games",
             [18, 338, 494, 26],
             WS_TABSTOP | BS_AUTOCHECKBOX as u32,
             5,
@@ -150,16 +146,16 @@ impl Panel {
         let left = control(
             window,
             w!("BUTTON"),
-            "Left side",
-            [18, 370, 152, 32],
+            "Left primary + left side",
+            [18, 370, 175, 32],
             WS_TABSTOP,
             2,
         )?;
         let right = control(
             window,
             w!("BUTTON"),
-            "Right side",
-            [180, 370, 152, 32],
+            "Right primary + right side",
+            [201, 370, 175, 32],
             WS_TABSTOP,
             3,
         )?;
@@ -167,7 +163,7 @@ impl Panel {
             window,
             w!("BUTTON"),
             "Resume control",
-            [342, 370, 170, 32],
+            [384, 370, 128, 32],
             WS_TABSTOP,
             4,
         )?;
@@ -177,24 +173,7 @@ impl Panel {
             EnableWindow(left, profile.side_selection as i32);
             EnableWindow(right, profile.side_selection as i32);
         }
-        label("Primary button (all Windows mice)", [18, 420, 494, 22])?;
-        let primary_left = control(
-            window,
-            w!("BUTTON"),
-            "Left",
-            [18, 446, 152, 32],
-            WS_TABSTOP,
-            6,
-        )?;
-        let primary_right = control(
-            window,
-            w!("BUTTON"),
-            "Right",
-            [180, 446, 152, 32],
-            WS_TABSTOP,
-            7,
-        )?;
-        let status = label("Connecting...", [18, 494, 494, 55])?;
+        let status = label("Connecting...", [18, 416, 494, 55])?;
         Ok(Self {
             counts: [0; 8],
             buttons,
@@ -204,30 +183,7 @@ impl Panel {
             resume,
             side_toggle,
             sides: [left, right],
-            primary: [primary_left, primary_right],
         })
-    }
-
-    fn refresh_primary(&self) {
-        let current = Primary::current();
-        for (button, side) in self
-            .primary
-            .into_iter()
-            .zip([Primary::Left, Primary::Right])
-        {
-            let active = current == side;
-            let name = match side {
-                Primary::Left => "Left",
-                Primary::Right => "Right",
-            };
-            update(
-                button,
-                &format!("{name}{}", if active { " (primary)" } else { "" }),
-            );
-            unsafe {
-                EnableWindow(button, (!active) as i32);
-            }
-        }
     }
 
     fn show_buttons(&mut self, changed: u8, pressed: u8) {
@@ -246,7 +202,7 @@ impl Panel {
                     "{}    {} {}",
                     BUTTON_NAMES[i],
                     self.counts[i],
-                    if down { "●" } else { "" }
+                    if down { "в—Џ" } else { "" }
                 ),
             );
         }
@@ -308,9 +264,8 @@ fn create_window(
 
 pub(crate) fn run() -> Result<(), Box<dyn Error>> {
     let profile = Profile::load()?;
-    let window = create_window(w!("M55 Control"), 550, 600, 0)?;
+    let window = create_window(w!("M55 Control"), 550, 520, 0)?;
     let result = Panel::create(window, &profile).and_then(|mut panel| {
-        panel.refresh_primary();
         unsafe {
             ShowWindow(window, SW_SHOWNORMAL);
         }
@@ -331,19 +286,7 @@ impl Panel {
         let mut hardware_mode = false;
         loop {
             while unsafe { PeekMessageW(&mut msg, null_mut(), 0, 0, PM_REMOVE) } != 0 {
-                if matches!(msg.message, PRIMARY_LEFT | PRIMARY_RIGHT) {
-                    let primary = if msg.message == PRIMARY_LEFT {
-                        Primary::Left
-                    } else {
-                        Primary::Right
-                    };
-                    if let Err(e) = primary.set() {
-                        update(self.status, &e.to_string());
-                    }
-                    self.refresh_primary();
-                } else if msg.message == WM_SETTINGCHANGE {
-                    self.refresh_primary();
-                } else if msg.message == TOGGLE_SIDES {
+                if msg.message == TOGGLE_SIDES {
                     let enabled = self.side_selection();
                     for side in self.sides {
                         unsafe {
@@ -372,7 +315,7 @@ impl Panel {
                         Ok(()) => update(
                             self.status,
                             &format!(
-                                "{label} side active in hardware mode. Monitoring and custom DPI are paused. Resume control after playing."
+                                "{label} primary + {label} side in hardware mode. Monitoring and custom DPI are paused. Resume control after playing."
                             ),
                         ),
                         Err(e) => update(self.status, &e.to_string()),

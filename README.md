@@ -63,7 +63,7 @@ Press the DPI button to advance. The same click limitations as preview apply.
 
 With iCUE and the main monitor closed, run `m55-control.exe game` to open a
 small Windows panel. It reads the current settings on launch. Choose 800 or
-3000 DPI, the active side pair, and the Windows primary button independently.
+3000 DPI, or a linked primary button and side pair.
 The panel keeps the mouse in hardware mode. The DPI buttons set both axes
 without editing the stored stages. Press **Refresh** after using the physical
 DPI button. Closing the panel keeps the last settings. Use Alt+Tab if a
@@ -71,14 +71,10 @@ fullscreen game covers the window.
 
 ## Mouse buttons
 
-**Primary button (all Windows mice)** shows the current Windows setting.
-Click **Left** or **Right** to change it immediately for all mice. Windows
-saves this choice separately from the M55 profile. The panel reads the
-setting on startup and updates it when Windows broadcasts a change. Games
-using raw input may handle the physical buttons independently.
-
-The primary button setting and the M55 side pair are independent. Changing
-one leaves the other as it was.
+The M55 uses a single hardware setting for the primary click and the active
+side pair. Choose **Left** for left primary and left side buttons, or **Right**
+for right primary and right side buttons. Windows may swap the logical clicks
+separately. M55 Control leaves that system setting untouched.
 
 The M55 reports all four side buttons separately on its second vendor HID
 interface in software mode. The monitor displays these events. In a Windows
@@ -86,8 +82,8 @@ Raw Input comparison, both left side buttons appeared on the vendor interface
 but did not produce standard mouse button events. Games such as CS2 may miss
 these presses while the panel is open.
 
-**Enable side selection for games** is off by default, including for older
-profiles. Check it to enable **Left side** and **Right side**. Use **Apply &
+**Enable primary + side selection for games** is off by default, including for older
+profiles. Check it to enable **Left primary + left side** and **Right primary + right side**. Use **Apply &
 save** to remember the checkbox. Opening the panel or checking the box does
 not change handedness. Only clicking one of the side buttons selects a pair.
 The panel switches to hardware mode, sets the M55 handedness property and

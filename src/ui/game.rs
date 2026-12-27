@@ -7,10 +7,6 @@ const DPI_3000: u32 = WM_APP + 9;
 const REFRESH: u32 = WM_APP + 10;
 
 fn refresh(status: HWND) {
-    let primary = match Primary::current() {
-        Primary::Left => "Left",
-        Primary::Right => "Right",
-    };
     match hardware_settings() {
         Ok((dpi, side)) => {
             let pair = match side {
@@ -19,7 +15,7 @@ fn refresh(status: HWND) {
             };
             update(
                 status,
-                &format!("{dpi} DPI   |   {pair} side   |   {primary} primary"),
+                &format!("{dpi} DPI   |   {pair} primary + {pair} side"),
             );
         }
         Err(e) => update(status, &e.to_string()),
@@ -37,8 +33,7 @@ fn show(window: HWND) -> Result<(), Box<dyn Error>> {
     )?;
     for (name, y, left, right) in [
         ("Sensitivity", 54, ("800 DPI", 8), ("3000 DPI", 9)),
-        ("Side buttons", 94, ("Left side", 2), ("Right side", 3)),
-        ("Primary (Windows)", 134, ("Left", 6), ("Right", 7)),
+        ("Primary + side", 94, ("Left", 2), ("Right", 3)),
     ] {
         control(window, w!("STATIC"), name, [14, y + 6, 126, 24], 0, 0)?;
         for (x, (label, id)) in [(142, left), (258, right)] {
@@ -49,15 +44,15 @@ fn show(window: HWND) -> Result<(), Box<dyn Error>> {
         window,
         w!("BUTTON"),
         "Refresh",
-        [14, 180, 108, 28],
+        [14, 140, 108, 28],
         WS_TABSTOP,
         10,
     )?;
     control(
         window,
         w!("STATIC"),
-        "Primary applies to all Windows mice.",
-        [140, 186, 230, 34],
+        "Changes both the main click and the active side buttons.",
+        [140, 140, 230, 40],
         0,
         0,
     )?;
@@ -79,9 +74,7 @@ fn show(window: HWND) -> Result<(), Box<dyn Error>> {
             DPI_3000 => hardware_dpi(3000),
             LEFT_PAIR => select_side(Side::Left),
             RIGHT_PAIR => select_side(Side::Right),
-            PRIMARY_LEFT => Primary::Left.set().map_err(Into::into),
-            PRIMARY_RIGHT => Primary::Right.set().map_err(Into::into),
-            REFRESH | WM_SETTINGCHANGE => Ok(()),
+            REFRESH => Ok(()),
             _ => {
                 unsafe {
                     TranslateMessage(&msg);
@@ -101,7 +94,7 @@ fn show(window: HWND) -> Result<(), Box<dyn Error>> {
 }
 
 pub(crate) fn run() -> Result<(), Box<dyn Error>> {
-    let window = create_window(w!("M55 Control - Game test"), 400, 270, WS_EX_TOPMOST)?;
+    let window = create_window(w!("M55 Control - Game test"), 400, 230, WS_EX_TOPMOST)?;
     let result = show(window);
     if unsafe { IsWindow(window) } != 0 {
         unsafe {
