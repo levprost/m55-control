@@ -196,12 +196,63 @@ fn hex([r, g, b]: [u8; 3]) -> String {
     format!("#{r:02X}{g:02X}{b:02X}")
 }
 
-pub fn run() -> Result<(), Box<dyn Error>> {
-    let device = open_mouse(1)?;
-    if property(&device, 0x12)? != PID || property(&device, 3)? != 1 {
-        return Err("Close iCUE before starting M55 Control".into());
+struct Connection {
+    device: hidapi::HidDevice,
+    input: hidapi::HidDevice,
+    next_check: Instant,
+    lighting_open: bool,
+}
+
+impl Connection {
+    fn open() -> Result<Self, Box<dyn Error>> {
+        let device = open_mouse(1)?;
+        if property(&device, 0x12)? != PID || property(&device, 3)? != 1 {
+            return Err("Close iCUE or another M55 Control window".into());
+        }
+        let input = open_mouse(2)?;
+        let mut connection = Self {
+            device,
+            input,
+            next_check: Instant::now() + Duration::from_secs(45),
+            lighting_open: false,
+        };
+        set_property(&connection.device, 3, 2)?;
+        super::command(&connection.device, &[13, 0, 1])?;
+        connection.lighting_open = true;
+        Ok(connection)
     }
-    let input = open_mouse(2)?;
+
+    fn poll(
+        &mut self,
+        profile: &Profile,
+        index: usize,
+        changed: bool,
+    ) -> Result<Option<u8>, Box<dyn Error>> {
+        if changed {
+            apply_stage(&self.device, &profile.stages[index], profile.logo)?;
+        }
+        if Instant::now() >= self.next_check {
+            if property(&self.device, 3)? != 2 {
+                return Err("Mouse left software mode".into());
+            }
+            self.next_check = Instant::now() + Duration::from_secs(45);
+        }
+        let mut report = [0; REPORT_SIZE];
+        let length = self.input.read_timeout(&mut report, 50)?;
+        Ok(button_state(&report[..length]))
+    }
+}
+
+impl Drop for Connection {
+    fn drop(&mut self) {
+        if self.lighting_open {
+            let _ = super::command(&self.device, &[5, 1, 0]);
+        }
+        let _ = set_property(&self.device, 3, 1);
+    }
+}
+
+pub fn run() -> Result<(), Box<dyn Error>> {
     let path = profile_path()?;
     let mut profile = match std::fs::read_to_string(&path) {
         Ok(value) => Profile::parse(&value)?,
@@ -210,12 +261,6 @@ pub fn run() -> Result<(), Box<dyn Error>> {
         }
         Err(e) => return Err(e.into()),
     };
-    let current = property(&device, 0x21)?;
-    let mut index = profile
-        .stages
-        .iter()
-        .position(|s| s.dpi == current)
-        .unwrap_or(0);
     let window = unsafe {
         let class = WNDCLASSW {
             lpfnWndProc: Some(window_proc),
@@ -250,93 +295,114 @@ pub fn run() -> Result<(), Box<dyn Error>> {
         unsafe {
             ShowWindow(window, SW_SHOWNORMAL);
         }
-        let mut lighting_open = false;
-        let session = (|| -> Result<(), Box<dyn Error>> {
-            set_property(&device, 3, 2)?;
-            super::command(&device, &[13, 0, 1])?;
-            lighting_open = true;
-            let mut counts = [0u32; 8];
-            let mut previous = 0;
-            let mut report = [0; REPORT_SIZE];
-            let mut msg = MSG::default();
-            let mut next_check = Instant::now() + Duration::from_secs(45);
-            let mut changed = true;
-            loop {
-                while unsafe { PeekMessageW(&mut msg, null_mut(), 0, 0, PM_REMOVE) } != 0 {
-                    if msg.message == APPLY {
-                        let settings = panel.settings();
-                        match Profile::parse(&settings) {
-                            Ok(next) => {
-                                std::fs::create_dir_all(path.parent().unwrap())?;
-                                std::fs::write(&path, settings)?;
-                                profile = next;
-                                changed = true;
-                            }
-                            Err(e) => update(panel.status, &e.to_string()),
+        let mut counts = [0u32; 8];
+        let mut previous = 0;
+        let mut msg = MSG::default();
+        let mut changed = true;
+        let mut connection = None;
+        let mut selected = None;
+        let mut retry_at = Instant::now();
+        loop {
+            while unsafe { PeekMessageW(&mut msg, null_mut(), 0, 0, PM_REMOVE) } != 0 {
+                if msg.message == APPLY {
+                    let settings = panel.settings();
+                    match Profile::parse(&settings) {
+                        Ok(next) => {
+                            std::fs::create_dir_all(path.parent().unwrap())?;
+                            std::fs::write(&path, settings)?;
+                            profile = next;
+                            changed = true;
                         }
-                    } else {
-                        unsafe {
-                            TranslateMessage(&msg);
-                            DispatchMessageW(&msg);
-                        }
+                        Err(e) => update(panel.status, &e.to_string()),
+                    }
+                } else {
+                    unsafe {
+                        TranslateMessage(&msg);
+                        DispatchMessageW(&msg);
                     }
                 }
-                if unsafe { IsWindow(window) } == 0 {
-                    return Ok(());
-                }
-                if changed {
-                    apply_stage(&device, &profile.stages[index], profile.logo)?;
-                    update(
-                        panel.status,
-                        &format!(
-                            "Stage {} of 5   ·   {} DPI   ·   Press DPI to switch",
-                            index + 1,
-                            profile.stages[index].dpi
-                        ),
-                    );
-                    changed = false;
-                }
-                if Instant::now() >= next_check {
-                    if property(&device, 3)? != 2 {
-                        return Err("Mouse left software mode".into());
-                    }
-                    next_check = Instant::now() + Duration::from_secs(45);
-                }
-                let length = input.read_timeout(&mut report, 50)?;
-                let Some(state) = button_state(&report[..length]) else {
+            }
+            if unsafe { IsWindow(window) } == 0 {
+                return Ok(());
+            }
+            if connection.is_none() {
+                if Instant::now() < retry_at {
+                    std::thread::sleep(Duration::from_millis(50));
                     continue;
-                };
-                for (i, &control) in panel.buttons.iter().enumerate() {
-                    let mask = 1 << i;
-                    if (state ^ previous) & mask == 0 {
+                }
+                match Connection::open() {
+                    Ok(mouse) => {
+                        if selected.is_none() {
+                            let current = property(&mouse.device, 0x21).ok();
+                            selected = Some(
+                                profile
+                                    .stages
+                                    .iter()
+                                    .position(|s| Some(s.dpi) == current)
+                                    .unwrap_or(0),
+                            );
+                        }
+                        connection = Some(mouse);
+                        changed = true;
+                    }
+                    Err(e) => {
+                        update(panel.status, &format!("{} - Retrying...", e));
+                        retry_at = Instant::now() + Duration::from_secs(2);
                         continue;
                     }
-                    let down = state & mask != 0;
-                    if down {
-                        counts[i] += 1;
-                    }
-                    update(
-                        control,
-                        &format!(
-                            "{}    {} {}",
-                            LABELS[i],
-                            counts[i],
-                            if down { "●" } else { "" }
-                        ),
-                    );
                 }
-                if state & !previous & 0x80 != 0 {
-                    index = (index + 1) % profile.stages.len();
-                    changed = true;
-                }
-                previous = state;
             }
-        })();
-        if lighting_open {
-            let _ = super::command(&device, &[5, 1, 0]);
+            let index = selected.unwrap_or(0);
+            let state = match connection.as_mut().unwrap().poll(&profile, index, changed) {
+                Ok(state) => state,
+                Err(e) => {
+                    connection = None;
+                    previous = 0;
+                    for (i, &control) in panel.buttons.iter().enumerate() {
+                        update(control, &format!("{}    {}", LABELS[i], counts[i]));
+                    }
+                    update(panel.status, &format!("{} - Reconnecting...", e));
+                    retry_at = Instant::now() + Duration::from_secs(1);
+                    continue;
+                }
+            };
+            if changed {
+                update(
+                    panel.status,
+                    &format!(
+                        "Stage {} of 5   -   {} DPI   -   Press DPI to switch",
+                        index + 1,
+                        profile.stages[index].dpi
+                    ),
+                );
+                changed = false;
+            }
+            let Some(state) = state else { continue };
+            for (i, &control) in panel.buttons.iter().enumerate() {
+                let mask = 1 << i;
+                if (state ^ previous) & mask == 0 {
+                    continue;
+                }
+                let down = state & mask != 0;
+                if down {
+                    counts[i] += 1;
+                }
+                update(
+                    control,
+                    &format!(
+                        "{}    {} {}",
+                        LABELS[i],
+                        counts[i],
+                        if down { "●" } else { "" }
+                    ),
+                );
+            }
+            if state & !previous & 0x80 != 0 {
+                selected = Some((index + 1) % profile.stages.len());
+                changed = true;
+            }
+            previous = state;
         }
-        set_property(&device, 3, 1)?;
-        session
     })();
     if unsafe { IsWindow(window) } != 0 {
         unsafe {

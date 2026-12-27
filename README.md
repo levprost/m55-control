@@ -23,6 +23,8 @@ and click **Apply & save**. The profile is stored in
 
 The panel starts on the stage matching the current DPI, or the first stage
 if there is no match. Close the window to return to hardware mode.
+If the mouse disconnects, the panel retries the connection and reapplies
+the active stage and logo color when the same model becomes available.
 
 Mode 1 is hardware mode. Mode 2 is software mode. The monitor waits for
 button reports from the mouse's vendor interface. Press Ctrl+C to exit.
