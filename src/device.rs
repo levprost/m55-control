@@ -70,13 +70,35 @@ pub(crate) fn set_property(device: &HidDevice, id: u8, value: u16) -> Result<(),
     Ok(())
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Side {
     Left,
     Right,
 }
 
 const HANDEDNESS: u8 = 0x52;
+
+impl Side {
+    // The device flag means left-handed use, which activates the RIGHT pair.
+    fn from_handedness(value: u16) -> Result<Self, Box<dyn Error>> {
+        match value {
+            0 => Ok(Self::Left),
+            1 => Ok(Self::Right),
+            _ => Err("Unexpected handedness value".into()),
+        }
+    }
+
+    fn handedness(self) -> u16 {
+        match self {
+            Self::Left => 0,
+            Self::Right => 1,
+        }
+    }
+}
+
+fn read_side(mouse: &HidDevice) -> Result<Side, Box<dyn Error>> {
+    Side::from_handedness(property(mouse, HANDEDNESS)?)
+}
 
 fn hardware_mouse() -> Result<HidDevice, Box<dyn Error>> {
     let mouse = open_mouse(1)?;
@@ -88,30 +110,19 @@ fn hardware_mouse() -> Result<HidDevice, Box<dyn Error>> {
 
 pub(crate) fn select_side(side: Side) -> Result<(), Box<dyn Error>> {
     let mouse = hardware_mouse()?;
-    let value = match side {
-        Side::Left => 0,
-        Side::Right => 1,
-    };
-    let previous = property(&mouse, HANDEDNESS)?;
-    if previous > 1 {
-        return Err("Unexpected handedness value".into());
-    }
-    if value != previous {
-        set_property(&mouse, HANDEDNESS, value)?;
-        if property(&mouse, HANDEDNESS)? != value {
+    if read_side(&mouse)? != side {
+        set_property(&mouse, HANDEDNESS, side.handedness())?;
+        if read_side(&mouse)? != side {
             return Err("Side selection was not confirmed".into());
         }
     }
+    println!("{side:?} primary + {side:?} side");
     Ok(())
 }
 
 pub(crate) fn hardware_settings() -> Result<(dpi::Snapshot, Side), Box<dyn Error>> {
     let mouse = hardware_mouse()?;
-    let side = match property(&mouse, HANDEDNESS)? {
-        0 => Side::Left,
-        1 => Side::Right,
-        _ => return Err("Unexpected handedness value".into()),
-    };
+    let side = read_side(&mouse)?;
     Ok((dpi::read(&mouse, property(&mouse, 0x1e)?)?, side))
 }
 
@@ -165,6 +176,10 @@ pub(crate) fn status() -> Result<(), Box<dyn Error>> {
         None => [property(&mouse, 0x21)?, property(&mouse, 0x22)?],
     };
     println!("M55 RGB PRO | mode {mode} | stage {index} | DPI {x} x {y}");
+    if mode == 1 {
+        let side = read_side(&mouse)?;
+        println!("{side:?} primary + {side:?} side");
+    }
     if let Some(info) = hardware {
         println!("Stage indicator: {}", crate::profile::hex(info.indicator));
         if let Some([sx, sy]) = info.saved {
@@ -179,6 +194,15 @@ pub(crate) fn status() -> Result<(), Box<dyn Error>> {
 mod tests {
     use super::*;
     use crate::profile::color;
+
+    #[test]
+    fn maps_handedness_to_the_physical_primary_and_side_pair() {
+        assert_eq!(Side::Left.handedness(), 0);
+        assert_eq!(Side::Right.handedness(), 1);
+        assert_eq!(Side::from_handedness(0).unwrap(), Side::Left);
+        assert_eq!(Side::from_handedness(1).unwrap(), Side::Right);
+        assert!(Side::from_handedness(2).is_err());
+    }
 
     #[test]
     fn encodes_two_rgb_zones_by_channel() {

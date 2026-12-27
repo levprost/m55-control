@@ -80,12 +80,26 @@ after a USB power cycle with the app closed. Stages 1 and 2 have not been
 power-cycle tested. This does not save the logo color or change the Windows
 profile. Run `status` to compare live DPI with stage DPI on stages 1–3.
 
+## Logo lighting
+
+The rear logo and the DPI indicator use different controls. The monitor
+applies the logo color in software mode. **Apply & save** stores that color
+on the PC. The hardware-mode panel does not save logo lighting to the mouse.
+On the tested M55 RGB PRO (firmware 4.7.23), iCUE 5.54.46 showed DPI but no
+logo effect editor in Device Memory Mode. A successful response to a live
+lighting command alone does not confirm that an onboard effect was saved.
+
 ## Mouse buttons
 
 The M55 uses a single hardware setting for the primary click and the active
 side pair. Choose **Left** for left primary and left side buttons, or **Right**
 for right primary and right side buttons. Windows may swap the logical clicks
 separately. M55 Control leaves that system setting untouched.
+
+The labels refer to the physical buttons. **Left** corresponds to iCUE's
+left-handed mode switched **off**. In hardware mode, `status` reports the
+primary button and active side pair read from the mouse. If iCUE is running
+in the tray, exit it before checking or changing hardware settings.
 
 The M55 reports all four side buttons separately on its second vendor HID
 interface in software mode. The monitor displays these events. In a Windows
