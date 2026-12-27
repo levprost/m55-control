@@ -10,25 +10,37 @@ Use stable Rust with the Windows MSVC toolchain.
 
 ```powershell
 cargo build --release --locked
+.\target\release\m55-control.exe
 .\target\release\m55-control.exe status
 .\target\release\m55-control.exe monitor
 .\target\release\m55-control.exe game
 .\target\release\m55-control.exe watch
 ```
 
-With iCUE closed, `monitor` opens the English Windows control panel. It shows
-the eight buttons and their press counts. The DPI button cycles through five
-stages while the window is open. Edit the DPI values and six-digit RGB colors
-and click **Apply & save**. The profile is stored in
-`%LOCALAPPDATA%\M55 Control\profile.txt`.
+Double-click `m55-control.exe` to open **Device**. The utility starts in
+**Dark** on a fresh install. Select **Light** or **Dark** in the top right
+on either tab. The app remembers your choice in
+`%LOCALAPPDATA%\M55 Control\theme.txt` independently of the mouse profile.
+Changing themes sends no settings to the mouse.
 
-The panel starts on the stage matching the current DPI, or the first stage
-if there is no match. Close the window to return to hardware mode.
+## Software profile
+
+Opening **Software** lets you edit five DPI stages, indicator colors and
+the logo color without switching the mouse out of hardware mode. Enter RGB
+colors as six hexadecimal digits. **Save profile** stores your settings in
+`%LOCALAPPDATA%\M55 Control\profile.txt`. **Start** activates the current
+fields and starts the eight-button monitor. The `monitor` command opens
+this tab and starts monitoring immediately.
+
+The monitor starts on the stage matching the current DPI, or the first stage
+if there is no match. Press the DPI button to cycle through stages. Use
+**Apply & save** to update the running profile. Choose **Stop**, switch to
+**Device** or close the window to return to hardware mode.
 If the mouse disconnects, the panel retries the connection and reapplies
 the active stage and logo color when the same model becomes available.
 
-Mode 1 is hardware mode. Mode 2 is software mode. The monitor waits for
-button reports from the mouse's vendor interface. Press Ctrl+C to exit.
+Mode 1 is hardware mode. Mode 2 is software mode. The `watch` command waits
+for button reports from the mouse's vendor interface. Press Ctrl+C to exit.
 The firmware may only expose these reports in software mode.
 
 The status command sends property queries. Other software controlling the
@@ -59,11 +71,11 @@ Press the DPI button to advance. The same click limitations as preview apply.
 .\target\release\m55-control.exe cycle 00FFFF 800=FF0000 1600=00FF00 3200=0000FF
 ```
 
-## Game test panel
+## Device settings
 
-With iCUE and the main monitor closed, run `m55-control.exe game` to open a
-small Windows panel. It reads the current settings on launch. Choose 800 or
-3000 DPI, or a linked primary button and side pair.
+Exit iCUE from the tray. Launch the app normally or use the `game` command
+to open **Device**. It reads the current settings on launch. Choose 800 or
+3000 DPI, or unlock the linked primary button and side pair.
 The panel keeps the mouse in hardware mode. Check the stage shown in the
 window before clicking a DPI button. Use the physical DPI button to switch
 stages, then press **Refresh**. Use Alt+Tab if the game covers the window.
@@ -82,8 +94,8 @@ profile. Run `status` to compare live DPI with stage DPI on stages 1–3.
 
 ## Hardware brightness
 
-Exit iCUE and close the monitor. Open the **Game test** panel, enter a
-whole number from 0 to 100 in **Brightness (%)** and click **Set brightness**.
+On **Device**, drag the **Brightness** slider or enter a whole number from
+0 to 100. Click **Apply** to write the value to the mouse.
 The same setting controls the rear logo and the DPI indicator. **Refresh**
 reads the mouse without changing it.
 
@@ -100,7 +112,7 @@ No background process is required.
 ## Logo lighting
 
 The rear logo and the DPI indicator use different controls. The monitor
-applies the logo color in software mode. **Apply & save** stores that color
+applies the logo color in software mode. Saving the profile stores that color
 on the PC. The hardware-mode panel does not save logo lighting to the mouse.
 On the tested M55 RGB PRO (firmware 4.7.23), iCUE 5.54.46 showed DPI but no
 logo effect editor in Device Memory Mode. A successful response to a live
@@ -122,16 +134,13 @@ The M55 reports all four side buttons separately on its second vendor HID
 interface in software mode. The monitor displays these events. In a Windows
 Raw Input comparison, both left side buttons appeared on the vendor interface
 but did not produce standard mouse button events. Games such as CS2 may miss
-these presses while the panel is open.
+these presses while the software monitor is running.
 
-**Enable primary + side selection for games** is off by default, including for older
-profiles. Check it to enable **Left primary + left side** and **Right primary + right side**. Use **Apply &
-save** to remember the checkbox. Opening the panel or checking the box does
-not change handedness. Only clicking one of the side buttons selects a pair.
-The panel switches to hardware mode, sets the M55 handedness property and
-verifies the device response. The button monitor, custom DPI and lighting
-pause until you select **Resume control**. The two sides share the same
-hardware setting as handedness. Only one pair is active in hardware mode.
+The side selection is locked by default. Choose **Unlock** on **Device**
+to enable the **Left** and **Right** controls. **Lock** prevents accidental
+changes. The app remembers this preference. Only choosing a side changes
+handedness. The utility verifies the device response. Only one pair is
+active in hardware mode.
 
 With the panel and iCUE closed, the same control is available from the CLI.
 

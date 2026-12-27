@@ -1,7 +1,6 @@
 //! Mouse connection lifecycle, button events and timed previews.
 use crate::device::{
-    self, PID, REPORT_SIZE, Side, apply_stage, button_state, command, open_mouse, property,
-    set_property,
+    PID, REPORT_SIZE, apply_stage, button_state, command, open_mouse, property, set_property,
 };
 use crate::profile::{Profile, Stage};
 use hidapi::HidDevice;
@@ -183,16 +182,6 @@ impl Session {
 
     pub(crate) fn apply_profile(&mut self) {
         self.pending_stage = true;
-    }
-
-    pub(crate) fn select_side(&mut self, side: Side) -> Result<(), Box<dyn Error>> {
-        self.connection = None;
-        self.previous = 0;
-        device::select_side(side)
-    }
-
-    pub(crate) fn resume(&mut self) {
-        self.retry_at = Instant::now();
     }
 
     fn connect(&mut self, profile: &Profile) -> Result<(), Box<dyn Error>> {

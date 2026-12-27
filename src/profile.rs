@@ -58,6 +58,18 @@ impl Profile {
         Ok(profile)
     }
 
+    pub(crate) fn allow_side_changes(enabled: bool) -> Result<Self, Box<dyn Error>> {
+        let current = Self::load()?;
+        let mut data = hex(current.logo);
+        for stage in current.stages {
+            data.push_str(&format!("\n{}={}", stage.dpi, hex(stage.indicator)));
+        }
+        if enabled {
+            data.push_str("\nside_selection=on");
+        }
+        Self::save(&data)
+    }
+
     pub(crate) fn parse(value: &str) -> Result<Self, Box<dyn Error>> {
         let mut lines = value.lines();
         let logo = color(lines.next().ok_or("Missing logo color")?)?;
@@ -79,7 +91,7 @@ impl Profile {
     }
 }
 
-fn profile_path() -> Result<PathBuf, Box<dyn Error>> {
+pub(crate) fn profile_path() -> Result<PathBuf, Box<dyn Error>> {
     Ok(
         PathBuf::from(std::env::var_os("LOCALAPPDATA").ok_or("Missing LOCALAPPDATA")?)
             .join("M55 Control")

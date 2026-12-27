@@ -1,377 +1,303 @@
-//! Native Windows controls and message handling.
-pub(crate) mod game;
+//! Native Windows window and event routing. Hardware mode waits for messages.
+mod draw;
+mod paint;
+mod panel;
+mod theme;
+
 use crate::{
-    device::Side,
-    profile::{Profile, hex},
+    device::{self, Side},
+    profile::{Profile, color, hex},
     session::{BUTTON_NAMES, Event, Session},
 };
-use std::{error::Error, ptr::null_mut};
-use windows_sys::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
+use draw::{Font, px};
+use std::{cell::RefCell, error::Error, ptr::null_mut};
+use theme::{Palette, Theme};
 use windows_sys::{
-    Win32::{Foundation::*, Graphics::Gdi::*, UI::WindowsAndMessaging::*},
+    Win32::{
+        Foundation::*,
+        Graphics::Gdi::*,
+        System::Console::{FreeConsole, GetConsoleProcessList},
+        UI::{
+            HiDpi::GetDpiForSystem,
+            Input::KeyboardAndMouse::{EnableWindow, GetCapture, ReleaseCapture, SetCapture},
+            WindowsAndMessaging::*,
+        },
+    },
     core::{PCWSTR, w},
 };
 
-const APPLY: u32 = WM_APP + 1;
-const LEFT_PAIR: u32 = WM_APP + 2;
-const RIGHT_PAIR: u32 = WM_APP + 3;
-const RESUME: u32 = WM_APP + 4;
-const TOGGLE_SIDES: u32 = WM_APP + 5;
+type Result<T> = std::result::Result<T, Box<dyn Error>>;
+const W: i32 = 740;
+const H: i32 = 512;
 const CLASS: PCWSTR = w!("M55Control");
+const ACTION: u32 = WM_APP + 1;
+const DEVICE: usize = 10;
+const SOFTWARE: usize = 11;
+const DARK: usize = 12;
+const LIGHT: usize = 13;
+const LOW: usize = 14;
+const HIGH: usize = 15;
+const LOCK: usize = 16;
+const LEFT: usize = 17;
+const RIGHT: usize = 18;
+const LEVEL: usize = 19;
+const SET: usize = 20;
+const REFRESH: usize = 21;
+const APPLY: usize = 22;
+const START: usize = 23;
+const FIELD: usize = 30;
+const LOGO: usize = FIELD + 11;
+const SLIDER_X: i32 = 302;
+const SLIDER_W: i32 = 212;
 
-fn wide(text: &str) -> Vec<u16> {
-    text.encode_utf16().chain([0]).collect()
+#[derive(Default)]
+struct View {
+    dpi: i32,
+    theme: Theme,
+    software: bool,
+    focus: usize,
+    keyboard: bool,
+    message: String,
+    error: bool,
+    stage: Option<u16>,
+    stored: bool,
+    live: Option<[u16; 2]>,
+    side: Option<Side>,
+    indicator: u32,
+    level: u16,
+    unlocked: bool,
+    running: bool,
+    monitor: Option<usize>,
+    colors: [Option<u32>; 6],
+    pressed: u8,
+    counts: [u32; 8],
 }
 
-fn text(window: HWND) -> String {
-    let mut data = [0; 32];
-    let len = unsafe { GetWindowTextW(window, data.as_mut_ptr(), data.len() as i32) };
-    String::from_utf16_lossy(&data[..len as usize])
+// Callbacks paint only UI state. Never hold a mutable borrow across Win32 calls.
+thread_local! { static VIEW:RefCell<View> = RefCell::new(View::default()); }
+fn edit(f: impl FnOnce(&mut View)) {
+    VIEW.with_borrow_mut(f)
 }
-
-fn update(window: HWND, value: &str) {
+fn view<T>(f: impl FnOnce(&View) -> T) -> T {
+    VIEW.with_borrow(f)
+}
+fn wide(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain([0]).collect()
+}
+fn text(hwnd: HWND) -> String {
+    let mut buffer = [0; 64];
+    let len = unsafe { GetWindowTextW(hwnd, buffer.as_mut_ptr(), buffer.len() as i32) };
+    String::from_utf16_lossy(&buffer[..len as usize])
+}
+fn child(window: HWND, id: usize) -> HWND {
+    unsafe { GetDlgItem(window, id as i32) }
+}
+fn update(window: HWND, id: usize, s: &str) {
     unsafe {
-        SetWindowTextW(window, wide(value).as_ptr());
+        SetWindowTextW(child(window, id), wide(s).as_ptr());
+    }
+}
+fn rgb([r, g, b]: [u8; 3]) -> u32 {
+    u32::from_be_bytes([0, r, g, b])
+}
+fn repaint(window: HWND) {
+    unsafe {
+        RedrawWindow(
+            window,
+            null_mut(),
+            null_mut(),
+            RDW_INVALIDATE | RDW_ALLCHILDREN,
+        );
+    }
+}
+
+fn edit_changed(window: HWND, id: usize, code: u32) {
+    match code {
+        EN_SETFOCUS => edit(|v| v.focus = id),
+        EN_KILLFOCUS => edit(|v| v.focus = 0),
+        EN_CHANGE => {
+            let value = text(child(window, id));
+            if id == LEVEL {
+                if let Ok(n) = value.parse::<u16>() {
+                    edit(|v| v.level = n.min(100));
+                }
+            } else if (FIELD..=LOGO).contains(&id) && (id - FIELD) % 2 == 1 {
+                edit(|v| v.colors[(id - FIELD) / 2] = color(&value).ok().map(rgb));
+            }
+        }
+        _ => return,
+    }
+    unsafe {
+        if id == LEVEL {
+            let dpi = view(|v| v.dpi);
+            let r = RECT {
+                left: px(290, dpi),
+                top: px(390, dpi),
+                right: px(618, dpi),
+                bottom: px(440, dpi),
+            };
+            InvalidateRect(window, &r, 0);
+        } else {
+            InvalidateRect(window, null_mut(), 0);
+        }
+    }
+}
+
+fn percent(x: i32) -> i32 {
+    ((x - SLIDER_X).clamp(0, SLIDER_W) * 100 + SLIDER_W / 2) / SLIDER_W
+}
+
+fn slider(window: HWND, msg: u32, lp: LPARAM) {
+    let (dpi, available) = view(|v| (v.dpi, !v.software && v.side.is_some()));
+    if !available {
+        return;
+    }
+    let x = (lp as i16 as i32) * 96 / dpi;
+    let y = ((lp >> 16) as i16 as i32) * 96 / dpi;
+    unsafe {
+        if msg == WM_LBUTTONDOWN
+            && (SLIDER_X - 9..=SLIDER_X + SLIDER_W + 9).contains(&x)
+            && (397..=427).contains(&y)
+        {
+            SetCapture(window);
+        }
+        if GetCapture() == window {
+            let n = percent(x);
+            if view(|v| v.level as i32) != n || msg != WM_MOUSEMOVE {
+                update(window, LEVEL, &n.to_string());
+            }
+            if msg == WM_LBUTTONUP {
+                ReleaseCapture();
+            }
+        }
     }
 }
 
 unsafe extern "system" fn window_proc(window: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     unsafe {
-        if msg == WM_COMMAND && (1..=10).contains(&wp) {
-            PostMessageW(window, WM_APP + wp as u32, 0, 0);
-            return 0;
+        match msg {
+            WM_COMMAND => {
+                let id = wp & 0xffff;
+                let code = (wp >> 16) as u32;
+                if code == 0 && (DEVICE..=START).contains(&id) && id != LEVEL {
+                    PostMessageW(window, ACTION, id, 0);
+                } else if id == LEVEL || (FIELD..=LOGO).contains(&id) {
+                    edit_changed(window, id, code);
+                }
+                0
+            }
+            WM_LBUTTONDOWN | WM_MOUSEMOVE | WM_LBUTTONUP => {
+                slider(window, msg, lp);
+                0
+            }
+            WM_DRAWITEM if lp != 0 => {
+                view(|v| paint::button(&*(lp as *const _), v));
+                1
+            }
+            WM_CTLCOLOREDIT | WM_CTLCOLORSTATIC => view(|v| paint::edit_colors(wp as HDC, v)),
+            WM_ERASEBKGND => 1,
+            WM_PAINT => {
+                view(|v| paint::window(window, v));
+                0
+            }
+            WM_DESTROY => {
+                PostQuitMessage(0);
+                0
+            }
+            _ => DefWindowProcW(window, msg, wp, lp),
         }
-        DefWindowProcW(window, msg, wp, lp)
     }
 }
 
-fn control(
-    parent: HWND,
-    class: PCWSTR,
-    value: &str,
-    position: [i32; 4],
-    style: u32,
-    id: usize,
-) -> Result<HWND, Box<dyn Error>> {
-    let [x, y, width, height] = position;
-    let handle = unsafe {
-        CreateWindowExW(
-            0,
-            class,
-            wide(value).as_ptr(),
-            WS_CHILD | WS_VISIBLE | style,
-            x,
-            y,
-            width,
-            height,
-            parent,
-            id as HMENU,
-            null_mut(),
-            null_mut(),
-        )
+fn create_window(dpi: i32) -> Result<HWND> {
+    let style = WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN;
+    let mut bounds = RECT {
+        left: 0,
+        top: 0,
+        right: px(W, dpi),
+        bottom: px(H, dpi),
     };
-    if handle.is_null() {
-        return Err(std::io::Error::last_os_error().into());
-    }
     unsafe {
-        SendMessageW(
-            handle,
-            WM_SETFONT,
-            GetStockObject(DEFAULT_GUI_FONT) as usize,
-            1,
-        );
-    }
-    Ok(handle)
-}
-
-struct Panel {
-    counts: [u32; 8],
-    buttons: [HWND; 8],
-    fields: [(HWND, HWND); 5],
-    logo: HWND,
-    status: HWND,
-    resume: HWND,
-    side_toggle: HWND,
-    sides: [HWND; 2],
-}
-
-impl Panel {
-    fn create(window: HWND, profile: &Profile) -> Result<Self, Box<dyn Error>> {
-        let label = |value: &str, pos| control(window, w!("STATIC"), value, pos, 0, 0);
-        let edit = |value: &str, pos| {
-            control(
-                window,
-                w!("EDIT"),
-                value,
-                pos,
-                WS_BORDER | WS_TABSTOP | ES_AUTOHSCROLL as u32,
-                0,
-            )
-        };
-        label("Button monitor", [18, 16, 230, 22])?;
-        label("DPI stages", [286, 16, 230, 22])?;
-        let mut buttons = [null_mut(); 8];
-        for (i, name) in BUTTON_NAMES.iter().enumerate() {
-            buttons[i] = label(&format!("{name}    0"), [18, 46 + i as i32 * 33, 240, 26])?;
-        }
-        label("DPI", [320, 45, 75, 20])?;
-        label("Indicator", [412, 45, 100, 20])?;
-        let mut fields = [(null_mut(), null_mut()); 5];
-        for (i, item) in profile.stages.iter().enumerate() {
-            let y = 70 + i as i32 * 36;
-            label(&format!("{}", i + 1), [286, y + 3, 28, 21])?;
-            fields[i] = (
-                edit(&item.dpi.to_string(), [320, y, 76, 25])?,
-                edit(&hex(item.indicator), [412, y, 100, 25])?,
-            );
-        }
-        label("Logo color", [286, 258, 116, 22])?;
-        let logo = edit(&hex(profile.logo), [412, 254, 100, 25])?;
-        control(
-            window,
-            w!("BUTTON"),
-            "Apply & save",
-            [286, 294, 226, 32],
-            WS_TABSTOP,
-            1,
-        )?;
-        let side_toggle = control(
-            window,
-            w!("BUTTON"),
-            "Enable primary + side selection for games",
-            [18, 338, 494, 26],
-            WS_TABSTOP | BS_AUTOCHECKBOX as u32,
-            5,
-        )?;
-        let left = control(
-            window,
-            w!("BUTTON"),
-            "Left primary + left side",
-            [18, 370, 175, 32],
-            WS_TABSTOP,
-            2,
-        )?;
-        let right = control(
-            window,
-            w!("BUTTON"),
-            "Right primary + right side",
-            [201, 370, 175, 32],
-            WS_TABSTOP,
-            3,
-        )?;
-        let resume = control(
-            window,
-            w!("BUTTON"),
-            "Resume control",
-            [384, 370, 128, 32],
-            WS_TABSTOP,
-            4,
-        )?;
-        unsafe {
-            EnableWindow(resume, 0);
-            SendMessageW(side_toggle, BM_SETCHECK, profile.side_selection as usize, 0);
-            EnableWindow(left, profile.side_selection as i32);
-            EnableWindow(right, profile.side_selection as i32);
-        }
-        let status = label("Connecting...", [18, 416, 494, 55])?;
-        Ok(Self {
-            counts: [0; 8],
-            buttons,
-            fields,
-            logo,
-            status,
-            resume,
-            side_toggle,
-            sides: [left, right],
-        })
-    }
-
-    fn show_buttons(&mut self, changed: u8, pressed: u8) {
-        for (i, &control) in self.buttons.iter().enumerate() {
-            let mask = 1 << i;
-            if changed & mask == 0 {
-                continue;
-            }
-            let down = pressed & mask != 0;
-            if down {
-                self.counts[i] += 1;
-            }
-            update(
-                control,
-                &format!(
-                    "{}    {} {}",
-                    BUTTON_NAMES[i],
-                    self.counts[i],
-                    if down { "в—Џ" } else { "" }
-                ),
-            );
-        }
-    }
-
-    fn side_selection(&self) -> bool {
-        unsafe { SendMessageW(self.side_toggle, BM_GETCHECK, 0, 0) == 1 }
-    }
-
-    fn settings(&self) -> String {
-        let mut value = text(self.logo);
-        for (dpi, indicator) in self.fields {
-            value.push_str(&format!("\n{}={}", text(dpi), text(indicator)));
-        }
-        if self.side_selection() {
-            value.push_str("\nside_selection=on");
-        }
-        value
-    }
-}
-
-fn create_window(
-    title: PCWSTR,
-    width: i32,
-    height: i32,
-    style: u32,
-) -> Result<HWND, Box<dyn Error>> {
-    let window = unsafe {
         let class = WNDCLASSW {
             lpfnWndProc: Some(window_proc),
             lpszClassName: CLASS,
-            hbrBackground: (COLOR_WINDOW + 1) as HBRUSH,
+            hIcon: draw::app_icon(),
             hCursor: LoadCursorW(null_mut(), IDC_ARROW),
             ..Default::default()
         };
-        if RegisterClassW(&class) == 0 {
+        if RegisterClassW(&class) == 0 || AdjustWindowRect(&mut bounds, style, 0) == 0 {
             return Err(std::io::Error::last_os_error().into());
         }
-        CreateWindowExW(
-            style,
+        let window = CreateWindowExW(
+            0,
             CLASS,
-            title,
-            WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX,
+            w!("M55 Control"),
+            style,
             CW_USEDEFAULT,
             CW_USEDEFAULT,
-            width,
-            height,
+            bounds.right - bounds.left,
+            bounds.bottom - bounds.top,
             null_mut(),
             null_mut(),
             null_mut(),
             null_mut(),
-        )
-    };
-    if window.is_null() {
-        return Err(std::io::Error::last_os_error().into());
+        );
+        if window.is_null() {
+            return Err(std::io::Error::last_os_error().into());
+        }
+        Ok(window)
     }
-    Ok(window)
 }
 
-pub(crate) fn run() -> Result<(), Box<dyn Error>> {
-    let profile = Profile::load()?;
-    let window = create_window(w!("M55 Control"), 550, 520, 0)?;
-    let result = Panel::create(window, &profile).and_then(|mut panel| {
-        unsafe {
-            ShowWindow(window, SW_SHOWNORMAL);
+fn open(monitor: bool) -> Result<()> {
+    unsafe {
+        // Detach only a private console allocated for an Explorer launch.
+        let mut pid = 0;
+        if GetConsoleProcessList(&mut pid, 1) == 1 {
+            FreeConsole();
         }
-        panel.run(window, profile)
+        SetProcessDPIAware();
+    }
+    let dpi = unsafe { GetDpiForSystem() as i32 }.max(96);
+    let theme = Theme::load();
+    edit(|v| {
+        v.dpi = dpi;
+        v.theme = theme;
     });
-    if unsafe { IsWindow(window) } != 0 {
-        unsafe {
+    let window = create_window(dpi)?;
+    theme.caption(window);
+    let font = Font::new(14, false, dpi);
+    let result = panel::run(window, &font, monitor);
+    unsafe {
+        if IsWindow(window) != 0 {
             DestroyWindow(window);
         }
     }
     result
 }
 
-impl Panel {
-    fn run(&mut self, window: HWND, mut profile: Profile) -> Result<(), Box<dyn Error>> {
-        let mut session = Session::new();
-        let mut msg = MSG::default();
-        let mut hardware_mode = false;
-        loop {
-            while unsafe { PeekMessageW(&mut msg, null_mut(), 0, 0, PM_REMOVE) } != 0 {
-                if msg.message == TOGGLE_SIDES {
-                    let enabled = self.side_selection();
-                    for side in self.sides {
-                        unsafe {
-                            EnableWindow(side, enabled as i32);
-                        }
-                    }
-                    if !enabled && hardware_mode {
-                        hardware_mode = false;
-                        session.resume();
-                        unsafe {
-                            EnableWindow(self.resume, 0);
-                        }
-                    }
-                } else if matches!(msg.message, LEFT_PAIR | RIGHT_PAIR) && self.side_selection() {
-                    hardware_mode = true;
-                    self.show_buttons(0xff, 0);
-                    unsafe {
-                        EnableWindow(self.resume, 1);
-                    }
-                    let (side, label) = if msg.message == LEFT_PAIR {
-                        (Side::Left, "Left")
-                    } else {
-                        (Side::Right, "Right")
-                    };
-                    match session.select_side(side) {
-                        Ok(()) => update(
-                            self.status,
-                            &format!(
-                                "{label} primary + {label} side in hardware mode. Monitoring and custom DPI are paused. Resume control after playing."
-                            ),
-                        ),
-                        Err(e) => update(self.status, &e.to_string()),
-                    }
-                } else if msg.message == RESUME {
-                    hardware_mode = false;
-                    session.resume();
-                    unsafe {
-                        EnableWindow(self.resume, 0);
-                    }
-                } else if msg.message == APPLY {
-                    let settings = self.settings();
-                    match Profile::save(&settings) {
-                        Ok(next) => {
-                            profile = next;
-                            session.apply_profile();
-                            if hardware_mode {
-                                update(
-                                    self.status,
-                                    "Profile saved. Select Resume control to use it.",
-                                );
-                            }
-                        }
-                        Err(e) => update(self.status, &e.to_string()),
-                    }
-                } else {
-                    unsafe {
-                        TranslateMessage(&msg);
-                        DispatchMessageW(&msg);
-                    }
-                }
-            }
-            if unsafe { IsWindow(window) } == 0 {
-                return Ok(());
-            }
-            if hardware_mode {
-                unsafe {
-                    WaitMessage();
-                }
-                continue;
-            }
-            match session.poll(&profile) {
-                Event::Idle => {}
-                Event::Stage { index, dpi } => update(
-                    self.status,
-                    &format!(
-                        "Stage {} of 5   -   {dpi} DPI   -   Press DPI to switch",
-                        index + 1
-                    ),
-                ),
-                Event::Buttons { changed, pressed } => self.show_buttons(changed, pressed),
-                Event::Disconnected(error) => {
-                    self.show_buttons(0xff, 0);
-                    update(self.status, &error);
-                }
-            }
+pub(crate) fn run(monitor: bool) -> Result<()> {
+    if let Err(error) = open(monitor) {
+        unsafe {
+            MessageBoxW(
+                null_mut(),
+                wide(&error.to_string()).as_ptr(),
+                w!("M55 Control"),
+                MB_OK | MB_ICONERROR,
+            );
         }
+        return Err(error);
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn slider_rounds_and_clamps() {
+        assert_eq!(percent(SLIDER_X - 20), 0);
+        assert_eq!(percent(SLIDER_X + SLIDER_W / 2), 50);
+        assert_eq!(percent(SLIDER_X + SLIDER_W + 5), 100);
     }
 }

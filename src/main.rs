@@ -27,8 +27,8 @@ fn main() -> Result<(), Box<dyn Error>> {
             };
             select_side(side)?;
         }
-        Some("monitor") => ui::run()?,
-        Some("game") => ui::game::run()?,
+        None | Some("game") => ui::run(false)?,
+        Some("monitor") => ui::run(true)?,
         Some("watch") => watch(&device::open_mouse(2)?, None, || Ok(()))?,
         Some("cycle") => {
             let mut args = std::env::args().skip(2);
