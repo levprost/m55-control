@@ -89,6 +89,7 @@ fn preview(device: &HidDevice, stages: &[Stage], logo: [u8; 3]) -> Result<(), Bo
     if property(device, 0x12)? != PID || property(device, 3)? != 1 {
         return Err("Close iCUE and switch the mouse to hardware mode first".into());
     }
+    let initial_dpi = (property(device, 0x21)?, property(device, 0x22)?);
     let mut lighting_open = false;
     let result = (|| -> Result<(), Box<dyn Error>> {
         set_property(device, 3, 2)?;
@@ -118,7 +119,16 @@ fn preview(device: &HidDevice, stages: &[Stage], logo: [u8; 3]) -> Result<(), Bo
     };
     set_property(device, 3, 1)?;
     close?;
-    result
+    result?;
+    let current_dpi = (property(device, 0x21)?, property(device, 0x22)?);
+    println!("Hardware mode | DPI {} x {}", current_dpi.0, current_dpi.1);
+    if current_dpi != initial_dpi {
+        eprintln!(
+            "Previous hardware DPI was {} x {}",
+            initial_dpi.0, initial_dpi.1
+        );
+    }
+    Ok(())
 }
 
 fn button_state(report: &[u8]) -> Option<u8> {
@@ -158,6 +168,9 @@ fn watch(
             continue;
         };
         for (mask, name) in [
+            (1, "Left click"),
+            (2, "Right click"),
+            (4, "Wheel click"),
             (8, "Left back"),
             (16, "Left forward"),
             (32, "Right back"),
@@ -194,9 +207,10 @@ fn main() -> Result<(), Box<dyn Error>> {
                 return Err("Unexpected device response".into());
             }
             let mode = property(&mouse, 3)?;
+            let index = property(&mouse, 0x1e)?;
             let x = property(&mouse, 0x21)?;
             let y = property(&mouse, 0x22)?;
-            println!("M55 RGB PRO | mode {mode} | DPI {x} x {y}");
+            println!("M55 RGB PRO | mode {mode} | stage {index} | DPI {x} x {y}");
         }
         Some("watch") => watch(&open_mouse(2)?, None, || Ok(()))?,
         Some("cycle") => {
