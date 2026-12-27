@@ -1,26 +1,9 @@
 //! Small GDI drawing helpers. All public coordinates are in 96-DPI units.
 use super::*;
 
-// Match the three bars in the header without shipping a separate icon file.
 pub(super) fn app_icon() -> HICON {
-    let mut pixels = [0xff101317_u32; 32 * 32];
-    for i in 0..3 {
-        for y in 6..16 + i * 5 {
-            let start = (31 - y) * 32 + 5 + i * 8;
-            pixels[start..start + 5].fill(0xff61e3c2);
-        }
-    }
-    unsafe {
-        CreateIcon(
-            null_mut(),
-            32,
-            32,
-            1,
-            32,
-            [0u8; 128].as_ptr(),
-            pixels.as_ptr().cast(),
-        )
-    }
+    use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+    unsafe { LoadIconW(GetModuleHandleW(null_mut()), 1usize as PCWSTR) }
 }
 
 pub(super) fn bgr(rgb: u32) -> u32 {

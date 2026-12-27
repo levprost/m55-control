@@ -184,6 +184,17 @@ impl Session {
         self.pending_stage = true;
     }
 
+    pub(crate) fn preview_logo(&self, profile: &Profile) -> Result<(), Box<dyn Error>> {
+        let mouse = self
+            .connection
+            .as_ref()
+            .ok_or("Wait for the mouse to connect.")?;
+        let index = self.selected.ok_or("Wait for the active DPI stage.")?;
+        let packet = crate::device::lighting(profile.stages[index].indicator, profile.logo);
+        command(&mouse.device, &packet)?;
+        Ok(())
+    }
+
     fn connect(&mut self, profile: &Profile) -> Result<(), Box<dyn Error>> {
         let mouse = Connection::open()?;
         if self.selected.is_none() {

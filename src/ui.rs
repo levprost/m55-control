@@ -45,6 +45,7 @@ const SET: usize = 20;
 const REFRESH: usize = 21;
 const APPLY: usize = 22;
 const START: usize = 23;
+const PICK: usize = 24;
 const FIELD: usize = 30;
 const LOGO: usize = FIELD + 11;
 const SLIDER_X: i32 = 302;
@@ -179,7 +180,7 @@ unsafe extern "system" fn window_proc(window: HWND, msg: u32, wp: WPARAM, lp: LP
             WM_COMMAND => {
                 let id = wp & 0xffff;
                 let code = (wp >> 16) as u32;
-                if code == 0 && (DEVICE..=START).contains(&id) && id != LEVEL {
+                if code == 0 && (DEVICE..=PICK).contains(&id) && id != LEVEL {
                     PostMessageW(window, ACTION, id, 0);
                 } else if id == LEVEL || (FIELD..=LOGO).contains(&id) {
                     edit_changed(window, id, code);

@@ -111,6 +111,12 @@ No background process is required.
 
 ## Logo lighting
 
+On **Software**, select **Start**, then **Pick** beside **Logo color**.
+Choose a color and confirm with **OK** to preview it immediately. This
+updates the lights without rewriting sensitivity. Select **Apply & save**
+to reuse the color next time. **Stop**, **Device** and closing the window
+restore the mouse's hardware lighting.
+
 The rear logo and the DPI indicator use different controls. The monitor
 applies the logo color in software mode. Saving the profile stores that color
 on the PC. The hardware-mode panel does not save logo lighting to the mouse.

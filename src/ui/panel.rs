@@ -1,12 +1,16 @@
 //! Control layout and transitions between hardware and software operation.
 use super::*;
 use crate::device::{brightness, dpi::hardware_dpi};
+use windows_sys::Win32::UI::Controls::Dialogs::{
+    CC_FULLOPEN, CC_RGBINIT, CHOOSECOLORW, ChooseColorW, CommDlgExtendedError,
+};
 use windows_sys::Win32::UI::Controls::EM_SETLIMITTEXT;
 
 struct Panel {
     window: HWND,
     profile: Profile,
     session: Option<Session>,
+    swatches: [u32; 16],
 }
 
 fn controls(window: HWND, font: &Font, profile: &Profile) -> Result<()> {
@@ -82,6 +86,7 @@ fn controls(window: HWND, font: &Font, profile: &Profile) -> Result<()> {
             true,
         )?;
     }
+    add(PICK, "Pick", [112, 346, 81, 32], false)?;
     add(LOGO, &hex(profile.logo), [241, 353, 101, 20], true)?;
     add(APPLY, "Save profile", [26, 393, 175, 36], false)?;
     add(START, "Start", [213, 393, 135, 36], false)?;
@@ -149,7 +154,7 @@ impl Panel {
             self.stop();
         }
         edit(|v| v.software = software);
-        for id in (LOW..=START).chain(FIELD..=LOGO) {
+        for id in (LOW..=PICK).chain(FIELD..=LOGO) {
             let visible = (id >= APPLY) == software;
             unsafe {
                 ShowWindow(
@@ -207,8 +212,43 @@ impl Panel {
         Ok(())
     }
 
+    fn pick_logo(&mut self) -> Result<()> {
+        let current = color(&text(child(self.window, LOGO))).unwrap_or(self.profile.logo);
+        let mut picker = CHOOSECOLORW {
+            lStructSize: size_of::<CHOOSECOLORW>() as u32,
+            hwndOwner: self.window,
+            rgbResult: draw::bgr(rgb(current)),
+            lpCustColors: self.swatches.as_mut_ptr(),
+            Flags: CC_FULLOPEN | CC_RGBINIT,
+            ..Default::default()
+        };
+        if unsafe { ChooseColorW(&mut picker) } == 0 {
+            if unsafe { CommDlgExtendedError() } != 0 {
+                return Err("Cannot open the color picker. Enter a hex color instead.".into());
+            }
+            return Ok(());
+        }
+        let [r, g, b, _] = picker.rgbResult.to_le_bytes();
+        update(self.window, LOGO, &hex([r, g, b]));
+        if let Some(session) = &mut self.session {
+            self.profile.logo = [r, g, b];
+            session.preview_logo(&self.profile)?;
+            self.message(
+                "Previewing logo color. Apply & save keeps this profile on this PC.",
+                false,
+            );
+        } else {
+            self.message(
+                "Select Start to preview this color or Save profile to keep it on this PC.",
+                false,
+            );
+        }
+        Ok(())
+    }
+
     fn action(&mut self, id: usize) -> Result<()> {
         match id {
+            PICK => self.pick_logo()?,
             DARK | LIGHT => {
                 let theme = if id == LIGHT {
                     Theme::Light
@@ -376,6 +416,7 @@ pub(super) fn run(window: HWND, font: &Font, monitor: bool) -> Result<()> {
         window,
         profile,
         session: None,
+        swatches: [0xffffff; 16],
     };
     if let Err(e) = panel.page(monitor) {
         panel.message(e.to_string(), true);

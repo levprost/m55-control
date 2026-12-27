@@ -136,7 +136,7 @@ pub(crate) fn hardware_settings() -> Result<HardwareSettings, Box<dyn Error>> {
     })
 }
 
-fn lighting(indicator: [u8; 3], logo: [u8; 3]) -> [u8; 12] {
+pub(crate) fn lighting(indicator: [u8; 3], logo: [u8; 3]) -> [u8; 12] {
     let [r, g, b] = indicator;
     let [lr, lg, lb] = logo;
     [6, 0, 6, 0, 0, 0, r, lr, g, lg, b, lb]
