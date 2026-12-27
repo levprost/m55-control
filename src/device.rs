@@ -26,6 +26,14 @@ pub(crate) fn open_mouse(usage: u16) -> Result<HidDevice, Box<dyn Error>> {
 }
 
 pub(crate) fn command(device: &HidDevice, payload: &[u8]) -> Result<u16, Box<dyn Error>> {
+    // Bragi replies identify the command but not the requested property.
+    // Discard pending replies before sending another request on the control interface.
+    let mut report = [0; REPORT_SIZE];
+    for _ in 0..32 {
+        if device.read_timeout(&mut report, 0)? == 0 {
+            break;
+        }
+    }
     // Windows HID writes include a report ID. Reads omit the zero ID.
     let mut request = [0; REPORT_SIZE + 1];
     request[1] = 8;
@@ -34,7 +42,6 @@ pub(crate) fn command(device: &HidDevice, payload: &[u8]) -> Result<u16, Box<dyn
         return Err("Short HID write".into());
     }
     let deadline = Instant::now() + Duration::from_millis(500);
-    let mut report = [0; REPORT_SIZE];
     while let Some(remaining) = deadline.checked_duration_since(Instant::now()) {
         let length = device.read_timeout(&mut report, remaining.as_millis() as i32)?;
         if length == REPORT_SIZE && report.starts_with(&[0, payload[0]]) {
