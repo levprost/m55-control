@@ -70,8 +70,8 @@ fn show(window: HWND) -> Result<(), Box<dyn Error>> {
             return Ok(());
         }
         let result: Result<(), Box<dyn Error>> = match msg.message {
-            DPI_800 => hardware_dpi(800),
-            DPI_3000 => hardware_dpi(3000),
+            DPI_800 => hardware_dpi(800, [255, 0, 0]),
+            DPI_3000 => hardware_dpi(3000, [0, 255, 0]),
             LEFT_PAIR => select_side(Side::Left),
             RIGHT_PAIR => select_side(Side::Right),
             REFRESH => Ok(()),

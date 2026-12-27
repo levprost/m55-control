@@ -26,6 +26,15 @@ pub(crate) fn open_mouse(usage: u16) -> Result<HidDevice, Box<dyn Error>> {
 }
 
 pub(crate) fn command(device: &HidDevice, payload: &[u8]) -> Result<u16, Box<dyn Error>> {
+    let [low, high, _] = command_value(device, payload)?;
+    Ok(u16::from_le_bytes([low, high]))
+}
+
+fn read_indicator(device: &HidDevice, id: u8) -> Result<[u8; 3], Box<dyn Error>> {
+    command_value(device, &[2, id])
+}
+
+fn command_value(device: &HidDevice, payload: &[u8]) -> Result<[u8; 3], Box<dyn Error>> {
     // Bragi replies identify the command but not the requested property.
     // Discard pending replies before sending another request on the control interface.
     let mut report = [0; REPORT_SIZE];
@@ -48,7 +57,7 @@ pub(crate) fn command(device: &HidDevice, payload: &[u8]) -> Result<u16, Box<dyn
             if report[2] != 0 {
                 return Err(format!("Command {:#x} rejected ({})", payload[0], report[2]).into());
             }
-            return Ok(u16::from_le_bytes([report[3], report[4]]));
+            return Ok([report[3], report[4], report[5]]);
         }
     }
     Err(format!("Timeout for command {:#x}", payload[0]).into())
@@ -113,9 +122,23 @@ pub(crate) fn hardware_settings() -> Result<(u16, Side), Box<dyn Error>> {
     Ok((dpi, side))
 }
 
-pub(crate) fn hardware_dpi(dpi: u16) -> Result<(), Box<dyn Error>> {
+fn indicator_property(stage: u16) -> Option<u8> {
+    // The hardware stage index is one-based. Each stage has its own RGB property.
+    (1..=5).contains(&stage).then(|| 0x2f + stage as u8 - 1)
+}
+
+fn set_indicator(mouse: &HidDevice, property_id: u8, rgb: [u8; 3]) -> Result<(), Box<dyn Error>> {
+    let [red, green, blue] = rgb;
+    command(mouse, &[1, property_id, 0, red, green, blue])?;
+    Ok(())
+}
+
+pub(crate) fn hardware_dpi(dpi: u16, indicator: [u8; 3]) -> Result<(), Box<dyn Error>> {
     let mouse = hardware_mouse()?;
+    let stage = property(&mouse, 0x1e)?;
+    let color_id = indicator_property(stage).ok_or("Unsupported hardware DPI stage")?;
     let original = [property(&mouse, 0x21)?, property(&mouse, 0x22)?];
+    let original_color = read_indicator(&mouse, color_id)?;
     let result = (|| {
         for axis in [0x21, 0x22] {
             set_property(&mouse, axis, dpi)?;
@@ -123,11 +146,18 @@ pub(crate) fn hardware_dpi(dpi: u16) -> Result<(), Box<dyn Error>> {
         if property(&mouse, 0x21)? != dpi || property(&mouse, 0x22)? != dpi {
             return Err("DPI readback mismatch".into());
         }
+        if original_color != indicator {
+            set_indicator(&mouse, color_id, indicator)?;
+        }
+        if read_indicator(&mouse, color_id)? != indicator {
+            return Err("DPI color readback mismatch".into());
+        }
         Ok(())
     })();
     if result.is_err() {
         set_property(&mouse, 0x21, original[0])?;
         set_property(&mouse, 0x22, original[1])?;
+        set_indicator(&mouse, color_id, original_color)?;
     }
     result
 }
@@ -183,6 +213,15 @@ pub(crate) fn status() -> Result<(), Box<dyn Error>> {
 mod tests {
     use super::*;
     use crate::profile::color;
+
+    #[test]
+    fn maps_only_supported_hardware_stages_to_color_properties() {
+        assert_eq!(indicator_property(1), Some(0x2f));
+        assert_eq!(indicator_property(3), Some(0x31));
+        assert_eq!(indicator_property(5), Some(0x33));
+        assert_eq!(indicator_property(0), None);
+        assert_eq!(indicator_property(6), None);
+    }
     #[test]
     fn encodes_two_rgb_zones_by_channel() {
         assert_eq!(
