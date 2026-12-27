@@ -1,8 +1,8 @@
 # M55 Control
 
 Windows utility for the wired Corsair M55 RGB PRO (USB `1B1C:1B70`).
-The first version reads the mouse's operating mode and DPI and monitors the
-side buttons and DPI switch. It uses Windows HID and runs only on demand.
+The utility reads the operating mode and DPI, monitors button reports and
+previews sensitivity and lighting through Windows HID.
 
 ## Build and run
 
@@ -22,10 +22,24 @@ The status command sends property queries. Other software controlling the
 mouse can issue queries at the same time. Run one status check at a time
 and close other mouse software if the values look inconsistent.
 
+## Preview
+
+Exit iCUE from the system tray and confirm that `status` reports mode 1.
+The following command requests 1600 DPI, a red DPI indicator and a cyan logo.
+
+```powershell
+.\target\release\m55-control.exe preview 1600 FF0000 00FFFF
+```
+
+The preview uses software mode for ten seconds. Mouse clicks may be unavailable
+during this interval. Let the command finish so it can restore hardware mode.
+If the process is interrupted, unplug and reconnect the mouse. The command
+accepts DPI values from 200 to 12400 and two six-digit RGB colors.
+
 ## Scope
 
-The current build only reads device state. DPI adjustment, logo and indicator
-lighting, and support for using both sides at once are under development.
+The preview is temporary. Button mapping and the physical LED order still
+need verification. Persistent settings and DPI cycling are under development.
 The utility does not inject input or interact with games.
 
 Protocol reference and button mapping from
