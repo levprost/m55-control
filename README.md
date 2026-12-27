@@ -66,7 +66,20 @@ Raw Input comparison, both left side buttons appeared on the vendor interface
 but did not produce standard mouse button events. Games such as CS2 may miss
 these presses while the panel is open.
 
-Close M55 Control to return to hardware mode for games. In a CS2 test after
+Use **Left side** or **Right side** to select the active side pair for games.
+The panel switches to hardware mode, sets the M55 handedness property and
+verifies the device response. The button monitor, custom DPI and lighting
+pause until you select **Resume control**. The two sides share the same
+hardware setting as handedness. Only one pair is active in hardware mode.
+
+With the panel and iCUE closed, the same control is available from the CLI.
+
+```powershell
+.\target\release\m55-control.exe side left
+.\target\release\m55-control.exe side right
+```
+
+In a CS2 test after
 closing the panel and restarting the game, the right rear button bound to
 `Mouse4` and the right front button bound to `Mouse5`. This is consistent
 with left-handed mode. In the factory right-handed mode the left side pair

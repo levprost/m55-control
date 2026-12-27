@@ -54,6 +54,36 @@ fn set_property(device: &HidDevice, id: u8, value: u16) -> Result<(), Box<dyn Er
     Ok(())
 }
 
+#[derive(Clone, Copy)]
+enum Side {
+    Left,
+    Right,
+}
+
+fn select_side(side: Side) -> Result<(), Box<dyn Error>> {
+    let mouse = open_mouse(1)?;
+    if property(&mouse, 0x12)? != PID || property(&mouse, 3)? != 1 {
+        return Err("Switch to hardware mode first".into());
+    }
+    // M55 hardware handedness selects the active side pair.
+    const HANDEDNESS: u8 = 0x52;
+    let value = match side {
+        Side::Left => 0,
+        Side::Right => 1,
+    };
+    let previous = property(&mouse, HANDEDNESS)?;
+    if previous > 1 {
+        return Err("Unexpected handedness value".into());
+    }
+    if value != previous {
+        set_property(&mouse, HANDEDNESS, value)?;
+        if property(&mouse, HANDEDNESS)? != value {
+            return Err("Side selection was not confirmed".into());
+        }
+    }
+    Ok(())
+}
+
 fn color(hex: &str) -> Result<[u8; 3], Box<dyn Error>> {
     let hex = hex.strip_prefix('#').unwrap_or(hex);
     if hex.len() != 6 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
@@ -213,6 +243,14 @@ fn main() -> Result<(), Box<dyn Error>> {
             let y = property(&mouse, 0x22)?;
             println!("M55 RGB PRO | mode {mode} | stage {index} | DPI {x} x {y}");
         }
+        Some("side") => {
+            let side = match std::env::args().nth(2).as_deref() {
+                Some("left") => Side::Left,
+                Some("right") => Side::Right,
+                _ => return Err("Usage: m55-control side <left|right>".into()),
+            };
+            select_side(side)?;
+        }
         Some("monitor") => monitor::run()?,
         Some("watch") => watch(&open_mouse(2)?, None, || Ok(()))?,
         Some("cycle") => {
@@ -235,7 +273,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             };
             preview(&open_mouse(1)?, &[stage(dpi, indicator)?], color(logo)?)?;
         }
-        _ => println!("Usage: m55-control <status|monitor|watch|preview|cycle>"),
+        _ => println!("Usage: m55-control <status|monitor|watch|preview|cycle|side>"),
     }
     Ok(())
 }

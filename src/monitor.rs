@@ -8,6 +8,7 @@ use std::{
     ptr::null_mut,
     time::{Duration, Instant},
 };
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
 use windows_sys::{
     Win32::{Foundation::*, Graphics::Gdi::*, UI::WindowsAndMessaging::*},
     core::{PCWSTR, w},
@@ -31,6 +32,9 @@ const DEFAULTS: [&str; 5] = [
     "9000=FFBF00",
 ];
 const APPLY: u32 = WM_APP + 1;
+const LEFT_PAIR: u32 = WM_APP + 2;
+const RIGHT_PAIR: u32 = WM_APP + 3;
+const RESUME: u32 = WM_APP + 4;
 const CLASS: PCWSTR = w!("M55Control");
 
 fn wide(text: &str) -> Vec<u16> {
@@ -51,8 +55,8 @@ fn update(window: HWND, value: &str) {
 
 unsafe extern "system" fn window_proc(window: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     unsafe {
-        if msg == WM_COMMAND && wp == 1 {
-            PostMessageW(window, APPLY, 0, 0);
+        if msg == WM_COMMAND && (1..=4).contains(&wp) {
+            PostMessageW(window, WM_APP + wp as u32, 0, 0);
             return 0;
         }
         DefWindowProcW(window, msg, wp, lp)
@@ -132,6 +136,7 @@ struct Panel {
     fields: [(HWND, HWND); 5],
     logo: HWND,
     status: HWND,
+    resume: HWND,
 }
 
 impl Panel {
@@ -174,12 +179,41 @@ impl Panel {
             WS_TABSTOP,
             1,
         )?;
-        let status = label("Connecting...", [18, 344, 500, 40])?;
+        label("Side buttons for games", [18, 344, 490, 22])?;
+        control(
+            window,
+            w!("BUTTON"),
+            "Left side",
+            [18, 370, 152, 32],
+            WS_TABSTOP,
+            2,
+        )?;
+        control(
+            window,
+            w!("BUTTON"),
+            "Right side",
+            [180, 370, 152, 32],
+            WS_TABSTOP,
+            3,
+        )?;
+        let resume = control(
+            window,
+            w!("BUTTON"),
+            "Resume control",
+            [342, 370, 170, 32],
+            WS_TABSTOP,
+            4,
+        )?;
+        unsafe {
+            EnableWindow(resume, 0);
+        }
+        let status = label("Connecting...", [18, 416, 494, 55])?;
         Ok(Self {
             buttons,
             fields,
             logo,
             status,
+            resume,
         })
     }
 
@@ -280,7 +314,7 @@ pub fn run() -> Result<(), Box<dyn Error>> {
             CW_USEDEFAULT,
             CW_USEDEFAULT,
             550,
-            435,
+            520,
             null_mut(),
             null_mut(),
             null_mut(),
@@ -300,11 +334,42 @@ pub fn run() -> Result<(), Box<dyn Error>> {
         let mut msg = MSG::default();
         let mut changed = true;
         let mut connection = None;
+        let mut hardware_mode = false;
         let mut selected = None;
         let mut retry_at = Instant::now();
         loop {
             while unsafe { PeekMessageW(&mut msg, null_mut(), 0, 0, PM_REMOVE) } != 0 {
-                if msg.message == APPLY {
+                if matches!(msg.message, LEFT_PAIR | RIGHT_PAIR) {
+                    connection = None;
+                    hardware_mode = true;
+                    previous = 0;
+                    for (i, &control) in panel.buttons.iter().enumerate() {
+                        update(control, &format!("{}    {}", LABELS[i], counts[i]));
+                    }
+                    unsafe {
+                        EnableWindow(panel.resume, 1);
+                    }
+                    let (side, label) = if msg.message == LEFT_PAIR {
+                        (super::Side::Left, "Left")
+                    } else {
+                        (super::Side::Right, "Right")
+                    };
+                    match super::select_side(side) {
+                        Ok(()) => update(
+                            panel.status,
+                            &format!(
+                                "{label} side active in hardware mode. Monitoring and custom DPI are paused. Resume control after playing."
+                            ),
+                        ),
+                        Err(e) => update(panel.status, &e.to_string()),
+                    }
+                } else if msg.message == RESUME {
+                    hardware_mode = false;
+                    retry_at = Instant::now();
+                    unsafe {
+                        EnableWindow(panel.resume, 0);
+                    }
+                } else if msg.message == APPLY {
                     let settings = panel.settings();
                     match Profile::parse(&settings) {
                         Ok(next) => {
@@ -312,6 +377,12 @@ pub fn run() -> Result<(), Box<dyn Error>> {
                             std::fs::write(&path, settings)?;
                             profile = next;
                             changed = true;
+                            if hardware_mode {
+                                update(
+                                    panel.status,
+                                    "Profile saved. Select Resume control to use it.",
+                                );
+                            }
                         }
                         Err(e) => update(panel.status, &e.to_string()),
                     }
@@ -324,6 +395,12 @@ pub fn run() -> Result<(), Box<dyn Error>> {
             }
             if unsafe { IsWindow(window) } == 0 {
                 return Ok(());
+            }
+            if hardware_mode {
+                unsafe {
+                    WaitMessage();
+                }
+                continue;
             }
             if connection.is_none() {
                 if Instant::now() < retry_at {
