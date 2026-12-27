@@ -36,10 +36,21 @@ during this interval. Let the command finish so it can restore hardware mode.
 If the process is interrupted, unplug and reconnect the mouse. The command
 accepts DPI values from 200 to 12400 and two six-digit RGB colors.
 
+## DPI cycling
+
+With iCUE closed, run a 30-second test with two to five stages. The first
+color controls the logo. Each stage specifies the DPI and indicator color.
+Press the DPI button to advance. The same click limitations as preview apply.
+
+```powershell
+.\target\release\m55-control.exe cycle 00FFFF 800=FF0000 1600=00FF00 3200=0000FF
+```
+
 ## Scope
 
-The preview is temporary. Button mapping and the physical LED order still
-need verification. Persistent settings and DPI cycling are under development.
+The M55 reports all four side buttons separately on its second vendor HID
+interface in software mode. The monitor displays these events. Application
+support for those buttons and persistent settings remain open tasks.
 The utility does not inject input or interact with games.
 
 Protocol reference and button mapping from

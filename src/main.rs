@@ -6,13 +6,13 @@ const VID: u16 = 0x1b1c;
 const PID: u16 = 0x1b70;
 const REPORT_SIZE: usize = 64;
 
-fn open_mouse() -> Result<HidDevice, Box<dyn Error>> {
+fn open_mouse(usage: u16) -> Result<HidDevice, Box<dyn Error>> {
     let api = HidApi::new()?;
     let mut devices = api.device_list().filter(|info| {
         info.vendor_id() == VID
             && info.product_id() == PID
             && info.usage_page() == 0xff42
-            && info.usage() == 1
+            && info.usage() == usage
     });
     let mouse = devices.next().ok_or("M55 RGB PRO not found")?;
     if devices.next().is_some() {
@@ -34,9 +34,6 @@ fn command(device: &HidDevice, payload: &[u8]) -> Result<u16, Box<dyn Error>> {
     while let Some(remaining) = deadline.checked_duration_since(Instant::now()) {
         let length = device.read_timeout(&mut report, remaining.as_millis() as i32)?;
         if length == REPORT_SIZE && report.starts_with(&[0, payload[0]]) {
-            if payload[0] == 2 && button_state(&report).is_some() {
-                continue;
-            }
             if report[2] != 0 {
                 return Err(format!("Command {:#x} rejected ({})", payload[0], report[2]).into());
             }
@@ -71,7 +68,24 @@ fn lighting(indicator: [u8; 3], logo: [u8; 3]) -> [u8; 12] {
     [6, 0, 6, 0, 0, 0, r, lr, g, lg, b, lb]
 }
 
-fn preview(device: &HidDevice, dpi: u16, lights: [u8; 12]) -> Result<(), Box<dyn Error>> {
+struct Stage {
+    dpi: u16,
+    indicator: [u8; 3],
+}
+
+fn apply_stage(device: &HidDevice, stage: &Stage, logo: [u8; 3]) -> Result<(), Box<dyn Error>> {
+    for axis in [0x21, 0x22] {
+        set_property(device, axis, stage.dpi)?;
+    }
+    command(device, &lighting(stage.indicator, logo))?;
+    if property(device, 0x21)? != stage.dpi || property(device, 0x22)? != stage.dpi {
+        return Err("DPI readback mismatch".into());
+    }
+    println!("{} DPI", stage.dpi);
+    Ok(())
+}
+
+fn preview(device: &HidDevice, stages: &[Stage], logo: [u8; 3]) -> Result<(), Box<dyn Error>> {
     if property(device, 0x12)? != PID || property(device, 3)? != 1 {
         return Err("Close iCUE and switch the mouse to hardware mode first".into());
     }
@@ -80,15 +94,21 @@ fn preview(device: &HidDevice, dpi: u16, lights: [u8; 12]) -> Result<(), Box<dyn
         set_property(device, 3, 2)?;
         command(device, &[13, 0, 1])?;
         lighting_open = true;
-        for axis in [0x21, 0x22] {
-            set_property(device, axis, dpi)?;
+        apply_stage(device, &stages[0], logo)?;
+        if stages.len() == 1 {
+            std::thread::sleep(Duration::from_secs(10));
+        } else {
+            println!("Press DPI to cycle. Hardware mode will resume in 30 seconds.");
+            let mut index = 0;
+            watch(
+                &open_mouse(2)?,
+                Some(Instant::now() + Duration::from_secs(30)),
+                || {
+                    index = (index + 1) % stages.len();
+                    apply_stage(device, &stages[index], logo)
+                },
+            )?;
         }
-        command(device, &lights)?;
-        if property(device, 0x21)? != dpi || property(device, 0x22)? != dpi {
-            return Err("DPI readback mismatch".into());
-        }
-        println!("{dpi} DPI. Hardware mode will resume in 10 seconds.");
-        std::thread::sleep(Duration::from_secs(10));
         Ok(())
     })();
     let close = if lighting_open {
@@ -102,7 +122,7 @@ fn preview(device: &HidDevice, dpi: u16, lights: [u8; 12]) -> Result<(), Box<dyn
 }
 
 fn button_state(report: &[u8]) -> Option<u8> {
-    // Property replies also start with 00 02, but carry a value after the status byte.
+    // The second HID interface carries button reports only.
     if report.len() == REPORT_SIZE
         && report.starts_with(&[0, 2])
         && report[3..].iter().all(|&byte| byte == 0)
@@ -112,12 +132,28 @@ fn button_state(report: &[u8]) -> Option<u8> {
     None
 }
 
-fn watch(device: &HidDevice) -> Result<(), Box<dyn Error>> {
+fn watch(
+    device: &HidDevice,
+    deadline: Option<Instant>,
+    mut on_dpi: impl FnMut() -> Result<(), Box<dyn Error>>,
+) -> Result<(), Box<dyn Error>> {
     let mut report = [0; REPORT_SIZE];
     let mut previous = 0;
-    println!("Press the side buttons and DPI button. Ctrl+C to stop.");
+
     loop {
-        let length = device.read(&mut report)?;
+        let timeout = match deadline {
+            None => -1,
+            Some(end) => {
+                let Some(left) = end.checked_duration_since(Instant::now()) else {
+                    return Ok(());
+                };
+                left.as_millis() as i32
+            }
+        };
+        let length = device.read_timeout(&mut report, timeout)?;
+        if length == 0 {
+            return Ok(());
+        }
         let Some(buttons) = button_state(&report[..length]) else {
             continue;
         };
@@ -132,14 +168,28 @@ fn watch(device: &HidDevice) -> Result<(), Box<dyn Error>> {
                 println!("{name} {}", if buttons & mask != 0 { "down" } else { "up" });
             }
         }
+        if buttons & !previous & 0x80 != 0 {
+            on_dpi()?;
+        }
         previous = buttons;
     }
+}
+
+fn stage(dpi: &str, indicator: &str) -> Result<Stage, Box<dyn Error>> {
+    let dpi = dpi.parse::<u16>()?;
+    if !(200..=12400).contains(&dpi) {
+        return Err("DPI must be between 200 and 12400".into());
+    }
+    Ok(Stage {
+        dpi,
+        indicator: color(indicator)?,
+    })
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
     match std::env::args().nth(1).as_deref() {
         Some("status") => {
-            let mouse = open_mouse()?;
+            let mouse = open_mouse(1)?;
             if property(&mouse, 0x12)? != PID {
                 return Err("Unexpected device response".into());
             }
@@ -148,20 +198,28 @@ fn main() -> Result<(), Box<dyn Error>> {
             let y = property(&mouse, 0x22)?;
             println!("M55 RGB PRO | mode {mode} | DPI {x} x {y}");
         }
-        Some("watch") => watch(&open_mouse()?)?,
+        Some("watch") => watch(&open_mouse(2)?, None, || Ok(()))?,
+        Some("cycle") => {
+            let mut args = std::env::args().skip(2);
+            let logo = color(&args.next().ok_or("Expected logo color")?)?;
+            let mut stages = Vec::new();
+            for pair in args {
+                let (dpi, indicator) = pair.split_once('=').ok_or("Expected DPI=RRGGBB")?;
+                stages.push(stage(dpi, indicator)?);
+            }
+            if !(2..=5).contains(&stages.len()) {
+                return Err("Provide 2 to 5 DPI stages".into());
+            }
+            preview(&open_mouse(1)?, &stages, logo)?;
+        }
         Some("preview") => {
             let args: Vec<_> = std::env::args().skip(2).collect();
             let [dpi, indicator, logo] = args.as_slice() else {
                 return Err("Usage: m55-control preview <dpi> <indicator> <logo>".into());
             };
-            let dpi = dpi.parse::<u16>()?;
-            if !(200..=12400).contains(&dpi) {
-                return Err("DPI must be between 200 and 12400".into());
-            }
-            let lights = lighting(color(indicator)?, color(logo)?);
-            preview(&open_mouse()?, dpi, lights)?;
+            preview(&open_mouse(1)?, &[stage(dpi, indicator)?], color(logo)?)?;
         }
-        _ => println!("Usage: m55-control <status|watch|preview>"),
+        _ => println!("Usage: m55-control <status|watch|preview|cycle>"),
     }
     Ok(())
 }
