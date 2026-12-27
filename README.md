@@ -64,12 +64,21 @@ Press the DPI button to advance. The same click limitations as preview apply.
 With iCUE and the main monitor closed, run `m55-control.exe game` to open a
 small Windows panel. It reads the current settings on launch. Choose 800 or
 3000 DPI, or a linked primary button and side pair.
-The panel keeps the mouse in hardware mode. The DPI buttons set both axes
-and change the current stage's indicator to red for 800 DPI or green for
-3000 DPI. The stage number stays the same. Press **Refresh** after using the
-physical DPI button. Closing the panel leaves the settings in effect, but
-reconnecting the mouse can reset them. Use Alt+Tab if a fullscreen game
-covers the window.
+The panel keeps the mouse in hardware mode. Check the stage shown in the
+window before clicking a DPI button. Use the physical DPI button to switch
+stages, then press **Refresh**. Use Alt+Tab if the game covers the window.
+
+- On stages 1–3 the DPI buttons **overwrite the displayed stage** on the
+  mouse. They set both axes and the indicator (800 DPI red, 3000 DPI green).
+  To restore the original third stage on a factory-configured M55, select
+  stage 3, refresh and click **3000 DPI**.
+- On stages 4–5 the buttons only change live sensitivity. The stored stage
+  and its indicator stay unchanged because the axis mapping is uncertain.
+
+On the tested M55, stage 3 retained 800 DPI on both axes and a red indicator
+after a USB power cycle with the app closed. Stages 1 and 2 have not been
+power-cycle tested. This does not save the logo color or change the Windows
+profile. Run `status` to compare live DPI with stage DPI on stages 1–3.
 
 ## Mouse buttons
 

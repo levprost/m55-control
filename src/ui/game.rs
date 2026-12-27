@@ -1,24 +1,42 @@
 //! Standalone hardware-mode panel for testing games.
 use super::*;
-use crate::device::{hardware_dpi, hardware_settings, select_side};
+use crate::device::{dpi::hardware_dpi, hardware_settings, select_side};
 
 const DPI_800: u32 = WM_APP + 8;
 const DPI_3000: u32 = WM_APP + 9;
 const REFRESH: u32 = WM_APP + 10;
 
-fn refresh(status: HWND) {
+fn refresh(status: HWND) -> Option<u16> {
     match hardware_settings() {
-        Ok((dpi, side)) => {
+        Ok((info, side)) => {
             let pair = match side {
                 Side::Left => "Left",
                 Side::Right => "Right",
             };
+            let [x, y] = info.live;
+            let dpi = if x == y {
+                x.to_string()
+            } else {
+                format!("{x} x {y}")
+            };
+            let action = if info.saved.is_some() {
+                "Buttons save DPI and color to this stage"
+            } else {
+                "Temporary DPI only, color unchanged"
+            };
             update(
                 status,
-                &format!("{dpi} DPI   |   {pair} primary + {pair} side"),
+                &format!(
+                    "Stage {}   |   {dpi} DPI   |   {pair} primary + {pair} side\r\n{action}",
+                    info.stage
+                ),
             );
+            Some(info.stage)
         }
-        Err(e) => update(status, &e.to_string()),
+        Err(e) => {
+            update(status, &e.to_string());
+            None
+        }
     }
 }
 
@@ -56,7 +74,7 @@ fn show(window: HWND) -> Result<(), Box<dyn Error>> {
         0,
         0,
     )?;
-    refresh(status);
+    let mut stage = refresh(status);
     unsafe {
         ShowWindow(window, SW_SHOWNORMAL);
     }
@@ -70,8 +88,11 @@ fn show(window: HWND) -> Result<(), Box<dyn Error>> {
             return Ok(());
         }
         let result: Result<(), Box<dyn Error>> = match msg.message {
-            DPI_800 => hardware_dpi(800, [255, 0, 0]),
-            DPI_3000 => hardware_dpi(3000, [0, 255, 0]),
+            DPI_800 | DPI_3000 => match stage {
+                Some(id) if msg.message == DPI_800 => hardware_dpi(id, 800, [255, 0, 0]),
+                Some(id) => hardware_dpi(id, 3000, [0, 255, 0]),
+                None => Err("Refresh before changing DPI".into()),
+            },
             LEFT_PAIR => select_side(Side::Left),
             RIGHT_PAIR => select_side(Side::Right),
             REFRESH => Ok(()),
@@ -87,8 +108,11 @@ fn show(window: HWND) -> Result<(), Box<dyn Error>> {
             }
         };
         match result {
-            Ok(()) => refresh(status),
-            Err(e) => update(status, &e.to_string()),
+            Ok(()) => stage = refresh(status),
+            Err(e) => {
+                stage = None;
+                update(status, &e.to_string());
+            }
         }
     }
 }

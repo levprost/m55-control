@@ -1,4 +1,5 @@
 //! HID reports and commands specific to the Corsair M55 RGB PRO.
+pub(crate) mod dpi;
 use crate::profile::Stage;
 use hidapi::{HidApi, HidDevice};
 use std::{
@@ -104,70 +105,14 @@ pub(crate) fn select_side(side: Side) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-pub(crate) fn hardware_settings() -> Result<(u16, Side), Box<dyn Error>> {
+pub(crate) fn hardware_settings() -> Result<(dpi::Snapshot, Side), Box<dyn Error>> {
     let mouse = hardware_mouse()?;
-    let dpi = property(&mouse, 0x21)?;
-    if property(&mouse, 0x22)? != dpi {
-        return Err("X and Y DPI differ".into());
-    }
     let side = match property(&mouse, HANDEDNESS)? {
         0 => Side::Left,
         1 => Side::Right,
         _ => return Err("Unexpected handedness value".into()),
     };
-    Ok((dpi, side))
-}
-
-fn indicator_property(stage: u16) -> Option<u8> {
-    // The hardware stage index is one-based. Each stage has its own color property.
-    (1..=5).contains(&stage).then(|| 0x2f + stage as u8 - 1)
-}
-
-// Hardware stage colors use BGR. Software-mode lighting has a separate layout.
-fn indicator_rgb([blue, green, red]: [u8; 3]) -> [u8; 3] {
-    [red, green, blue]
-}
-
-fn indicator_request(id: u8, [red, green, blue]: [u8; 3]) -> [u8; 6] {
-    [1, id, 0, blue, green, red]
-}
-
-fn read_indicator(mouse: &HidDevice, id: u8) -> Result<[u8; 3], Box<dyn Error>> {
-    Ok(indicator_rgb(command_value(mouse, &[2, id])?))
-}
-
-fn set_indicator(mouse: &HidDevice, property_id: u8, rgb: [u8; 3]) -> Result<(), Box<dyn Error>> {
-    command(mouse, &indicator_request(property_id, rgb))?;
-    Ok(())
-}
-
-pub(crate) fn hardware_dpi(dpi: u16, indicator: [u8; 3]) -> Result<(), Box<dyn Error>> {
-    let mouse = hardware_mouse()?;
-    let stage = property(&mouse, 0x1e)?;
-    let color_id = indicator_property(stage).ok_or("Unsupported hardware DPI stage")?;
-    let original = [property(&mouse, 0x21)?, property(&mouse, 0x22)?];
-    let original_color = read_indicator(&mouse, color_id)?;
-    let result = (|| {
-        for axis in [0x21, 0x22] {
-            set_property(&mouse, axis, dpi)?;
-        }
-        if property(&mouse, 0x21)? != dpi || property(&mouse, 0x22)? != dpi {
-            return Err("DPI readback mismatch".into());
-        }
-        if original_color != indicator {
-            set_indicator(&mouse, color_id, indicator)?;
-        }
-        if read_indicator(&mouse, color_id)? != indicator {
-            return Err("DPI color readback mismatch".into());
-        }
-        Ok(())
-    })();
-    if result.is_err() {
-        set_property(&mouse, 0x21, original[0])?;
-        set_property(&mouse, 0x22, original[1])?;
-        set_indicator(&mouse, color_id, original_color)?;
-    }
-    result
+    Ok((dpi::read(&mouse, property(&mouse, 0x1e)?)?, side))
 }
 
 fn lighting(indicator: [u8; 3], logo: [u8; 3]) -> [u8; 12] {
@@ -210,9 +155,22 @@ pub(crate) fn status() -> Result<(), Box<dyn Error>> {
     }
     let mode = property(&mouse, 3)?;
     let index = property(&mouse, 0x1e)?;
-    let x = property(&mouse, 0x21)?;
-    let y = property(&mouse, 0x22)?;
+    let hardware = if mode == 1 && (1..=5).contains(&index) {
+        Some(dpi::read(&mouse, index)?)
+    } else {
+        None
+    };
+    let [x, y] = match &hardware {
+        Some(info) => info.live,
+        None => [property(&mouse, 0x21)?, property(&mouse, 0x22)?],
+    };
     println!("M55 RGB PRO | mode {mode} | stage {index} | DPI {x} x {y}");
+    if let Some(info) = hardware {
+        println!("Stage indicator: {}", crate::profile::hex(info.indicator));
+        if let Some([sx, sy]) = info.saved {
+            println!("Stage DPI: {sx} x {sy}");
+        }
+    }
 
     Ok(())
 }
@@ -221,40 +179,6 @@ pub(crate) fn status() -> Result<(), Box<dyn Error>> {
 mod tests {
     use super::*;
     use crate::profile::color;
-
-    #[test]
-    fn maps_only_supported_hardware_stages_to_color_properties() {
-        assert_eq!(indicator_property(1), Some(0x2f));
-        assert_eq!(indicator_property(3), Some(0x31));
-        assert_eq!(indicator_property(5), Some(0x33));
-        assert_eq!(indicator_property(0), None);
-        assert_eq!(indicator_property(6), None);
-    }
-
-    #[test]
-    fn writes_hardware_indicator_presets_in_bgr_order() {
-        assert_eq!(
-            indicator_request(0x31, [255, 0, 0]),
-            [1, 0x31, 0, 0, 0, 255]
-        );
-        assert_eq!(
-            indicator_request(0x31, [0, 255, 0]),
-            [1, 0x31, 0, 0, 255, 0]
-        );
-        assert_eq!(
-            indicator_request(0x2f, [0, 0, 255]),
-            [1, 0x2f, 0, 255, 0, 0]
-        );
-    }
-
-    #[test]
-    fn reads_hardware_indicator_as_rgb_and_preserves_rollback_bytes() {
-        assert_eq!(indicator_rgb([0, 0, 255]), [255, 0, 0]);
-        let original = [0x56, 0x34, 0x12];
-        let rgb = indicator_rgb(original);
-        assert_eq!(rgb, [0x12, 0x34, 0x56]);
-        assert_eq!(indicator_request(0x31, rgb)[3..], original);
-    }
 
     #[test]
     fn encodes_two_rgb_zones_by_channel() {
