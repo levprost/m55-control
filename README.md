@@ -58,7 +58,16 @@ Press the DPI button to advance. The same click limitations as preview apply.
 .\target\release\m55-control.exe cycle 00FFFF 800=FF0000 1600=00FF00 3200=0000FF
 ```
 
-## Scope
+## Mouse buttons
+
+**Primary button (all Windows mice)** shows the current Windows setting.
+Click **Left** or **Right** to change it immediately for all mice. Windows
+saves this choice separately from the M55 profile. The panel reads the
+setting on startup and updates it when Windows broadcasts a change. Games
+using raw input may handle the physical buttons independently.
+
+The primary button setting and the M55 side pair are independent. Changing
+one leaves the other as it was.
 
 The M55 reports all four side buttons separately on its second vendor HID
 interface in software mode. The monitor displays these events. In a Windows

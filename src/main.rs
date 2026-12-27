@@ -1,5 +1,6 @@
 //! Command-line entry point for M55 Control.
 mod device;
+mod primary;
 mod profile;
 mod session;
 mod ui;

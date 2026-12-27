@@ -1,6 +1,7 @@
 //! Native Windows controls and message handling.
 use crate::{
     device::Side,
+    primary::Primary,
     profile::{Profile, hex},
     session::{BUTTON_NAMES, Event, Session},
 };
@@ -16,6 +17,8 @@ const LEFT_PAIR: u32 = WM_APP + 2;
 const RIGHT_PAIR: u32 = WM_APP + 3;
 const RESUME: u32 = WM_APP + 4;
 const TOGGLE_SIDES: u32 = WM_APP + 5;
+const PRIMARY_LEFT: u32 = WM_APP + 6;
+const PRIMARY_RIGHT: u32 = WM_APP + 7;
 const CLASS: PCWSTR = w!("M55Control");
 
 fn wide(text: &str) -> Vec<u16> {
@@ -36,7 +39,7 @@ fn update(window: HWND, value: &str) {
 
 unsafe extern "system" fn window_proc(window: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     unsafe {
-        if msg == WM_COMMAND && (1..=5).contains(&wp) {
+        if msg == WM_COMMAND && (1..=7).contains(&wp) {
             PostMessageW(window, WM_APP + wp as u32, 0, 0);
             return 0;
         }
@@ -92,6 +95,7 @@ struct Panel {
     resume: HWND,
     side_toggle: HWND,
     sides: [HWND; 2],
+    primary: [HWND; 2],
 }
 
 impl Panel {
@@ -172,7 +176,24 @@ impl Panel {
             EnableWindow(left, profile.side_selection as i32);
             EnableWindow(right, profile.side_selection as i32);
         }
-        let status = label("Connecting...", [18, 416, 494, 55])?;
+        label("Primary button (all Windows mice)", [18, 420, 494, 22])?;
+        let primary_left = control(
+            window,
+            w!("BUTTON"),
+            "Left",
+            [18, 446, 152, 32],
+            WS_TABSTOP,
+            6,
+        )?;
+        let primary_right = control(
+            window,
+            w!("BUTTON"),
+            "Right",
+            [180, 446, 152, 32],
+            WS_TABSTOP,
+            7,
+        )?;
+        let status = label("Connecting...", [18, 494, 494, 55])?;
         Ok(Self {
             counts: [0; 8],
             buttons,
@@ -182,7 +203,30 @@ impl Panel {
             resume,
             side_toggle,
             sides: [left, right],
+            primary: [primary_left, primary_right],
         })
+    }
+
+    fn refresh_primary(&self) {
+        let current = Primary::current();
+        for (button, side) in self
+            .primary
+            .into_iter()
+            .zip([Primary::Left, Primary::Right])
+        {
+            let active = current == side;
+            let name = match side {
+                Primary::Left => "Left",
+                Primary::Right => "Right",
+            };
+            update(
+                button,
+                &format!("{name}{}", if active { " (primary)" } else { "" }),
+            );
+            unsafe {
+                EnableWindow(button, (!active) as i32);
+            }
+        }
     }
 
     fn show_buttons(&mut self, changed: u8, pressed: u8) {
@@ -243,7 +287,7 @@ fn create_window() -> Result<HWND, Box<dyn Error>> {
             CW_USEDEFAULT,
             CW_USEDEFAULT,
             550,
-            520,
+            600,
             null_mut(),
             null_mut(),
             null_mut(),
@@ -260,6 +304,7 @@ pub(crate) fn run() -> Result<(), Box<dyn Error>> {
     let profile = Profile::load()?;
     let window = create_window()?;
     let result = Panel::create(window, &profile).and_then(|mut panel| {
+        panel.refresh_primary();
         unsafe {
             ShowWindow(window, SW_SHOWNORMAL);
         }
@@ -280,7 +325,19 @@ impl Panel {
         let mut hardware_mode = false;
         loop {
             while unsafe { PeekMessageW(&mut msg, null_mut(), 0, 0, PM_REMOVE) } != 0 {
-                if msg.message == TOGGLE_SIDES {
+                if matches!(msg.message, PRIMARY_LEFT | PRIMARY_RIGHT) {
+                    let primary = if msg.message == PRIMARY_LEFT {
+                        Primary::Left
+                    } else {
+                        Primary::Right
+                    };
+                    if let Err(e) = primary.set() {
+                        update(self.status, &e.to_string());
+                    }
+                    self.refresh_primary();
+                } else if msg.message == WM_SETTINGCHANGE {
+                    self.refresh_primary();
+                } else if msg.message == TOGGLE_SIDES {
                     let enabled = self.side_selection();
                     for side in self.sides {
                         unsafe {
