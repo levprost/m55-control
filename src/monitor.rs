@@ -1,150 +1,364 @@
-use super::{PID, REPORT_SIZE, button_state, open_mouse, property, set_property};
+use super::{
+    PID, REPORT_SIZE, Stage, apply_stage, button_state, color, open_mouse, property, set_property,
+    stage,
+};
 use std::{
     error::Error,
+    path::PathBuf,
     ptr::null_mut,
     time::{Duration, Instant},
 };
 use windows_sys::{
-    Win32::{Graphics::Gdi::*, UI::WindowsAndMessaging::*},
-    core::w,
+    Win32::{Foundation::*, Graphics::Gdi::*, UI::WindowsAndMessaging::*},
+    core::{PCWSTR, w},
 };
 
 const LABELS: [&str; 8] = [
-    "Левая",
-    "Правая",
-    "Колёсико",
-    "Слева · задняя",
-    "Слева · передняя",
-    "Справа · задняя",
-    "Справа · передняя",
+    "Left click",
+    "Right click",
+    "Wheel click",
+    "Left back",
+    "Left forward",
+    "Right back",
+    "Right forward",
     "DPI",
 ];
+const DEFAULTS: [&str; 5] = [
+    "800=FF0000",
+    "1500=FFFFFF",
+    "3000=00FF00",
+    "6000=800080",
+    "9000=FFBF00",
+];
+const APPLY: u32 = WM_APP + 1;
+const CLASS: PCWSTR = w!("M55Control");
 
 fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain([0]).collect()
 }
 
+fn text(window: HWND) -> String {
+    let mut data = [0; 32];
+    let len = unsafe { GetWindowTextW(window, data.as_mut_ptr(), data.len() as i32) };
+    String::from_utf16_lossy(&data[..len as usize])
+}
+
+fn update(window: HWND, value: &str) {
+    unsafe {
+        SetWindowTextW(window, wide(value).as_ptr());
+    }
+}
+
+unsafe extern "system" fn window_proc(window: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    unsafe {
+        if msg == WM_COMMAND && wp == 1 {
+            PostMessageW(window, APPLY, 0, 0);
+            return 0;
+        }
+        DefWindowProcW(window, msg, wp, lp)
+    }
+}
+
+fn control(
+    parent: HWND,
+    class: PCWSTR,
+    value: &str,
+    position: [i32; 4],
+    style: u32,
+    id: usize,
+) -> Result<HWND, Box<dyn Error>> {
+    let [x, y, width, height] = position;
+    let handle = unsafe {
+        CreateWindowExW(
+            0,
+            class,
+            wide(value).as_ptr(),
+            WS_CHILD | WS_VISIBLE | style,
+            x,
+            y,
+            width,
+            height,
+            parent,
+            id as HMENU,
+            null_mut(),
+            null_mut(),
+        )
+    };
+    if handle.is_null() {
+        return Err(std::io::Error::last_os_error().into());
+    }
+    unsafe {
+        SendMessageW(
+            handle,
+            WM_SETFONT,
+            GetStockObject(DEFAULT_GUI_FONT) as usize,
+            1,
+        );
+    }
+    Ok(handle)
+}
+
+struct Profile {
+    stages: [Stage; 5],
+    logo: [u8; 3],
+}
+
+impl Profile {
+    fn parse(value: &str) -> Result<Self, Box<dyn Error>> {
+        let mut lines = value.lines();
+        let logo = color(lines.next().ok_or("Missing logo color")?)?;
+        let mut stages = Vec::new();
+        for line in lines {
+            let (dpi, indicator) = line.split_once('=').ok_or("Expected DPI=RRGGBB")?;
+            stages.push(stage(dpi, indicator)?);
+        }
+        Ok(Self {
+            stages: stages.try_into().map_err(|_| "Expected five DPI stages")?,
+            logo,
+        })
+    }
+}
+
+fn profile_path() -> Result<PathBuf, Box<dyn Error>> {
+    Ok(
+        PathBuf::from(std::env::var_os("LOCALAPPDATA").ok_or("Missing LOCALAPPDATA")?)
+            .join("M55 Control")
+            .join("profile.txt"),
+    )
+}
+
+struct Panel {
+    buttons: [HWND; 8],
+    fields: [(HWND, HWND); 5],
+    logo: HWND,
+    status: HWND,
+}
+
+impl Panel {
+    fn create(window: HWND, profile: &Profile) -> Result<Self, Box<dyn Error>> {
+        let label = |value: &str, pos| control(window, w!("STATIC"), value, pos, 0, 0);
+        let edit = |value: &str, pos| {
+            control(
+                window,
+                w!("EDIT"),
+                value,
+                pos,
+                WS_BORDER | WS_TABSTOP | ES_AUTOHSCROLL as u32,
+                0,
+            )
+        };
+        label("Button monitor", [18, 16, 230, 22])?;
+        label("DPI stages", [286, 16, 230, 22])?;
+        let mut buttons = [null_mut(); 8];
+        for (i, name) in LABELS.iter().enumerate() {
+            buttons[i] = label(&format!("{name}    0"), [18, 46 + i as i32 * 33, 240, 26])?;
+        }
+        label("DPI", [320, 45, 75, 20])?;
+        label("Indicator", [412, 45, 100, 20])?;
+        let mut fields = [(null_mut(), null_mut()); 5];
+        for (i, item) in profile.stages.iter().enumerate() {
+            let y = 70 + i as i32 * 36;
+            label(&format!("{}", i + 1), [286, y + 3, 28, 21])?;
+            fields[i] = (
+                edit(&item.dpi.to_string(), [320, y, 76, 25])?,
+                edit(&hex(item.indicator), [412, y, 100, 25])?,
+            );
+        }
+        label("Logo color", [286, 258, 116, 22])?;
+        let logo = edit(&hex(profile.logo), [412, 254, 100, 25])?;
+        control(
+            window,
+            w!("BUTTON"),
+            "Apply & save",
+            [286, 294, 226, 32],
+            WS_TABSTOP,
+            1,
+        )?;
+        let status = label("Connecting...", [18, 344, 500, 40])?;
+        Ok(Self {
+            buttons,
+            fields,
+            logo,
+            status,
+        })
+    }
+
+    fn settings(&self) -> String {
+        let mut value = text(self.logo);
+        for (dpi, indicator) in self.fields {
+            value.push_str(&format!("\n{}={}", text(dpi), text(indicator)));
+        }
+        value
+    }
+}
+
+fn hex([r, g, b]: [u8; 3]) -> String {
+    format!("#{r:02X}{g:02X}{b:02X}")
+}
+
 pub fn run() -> Result<(), Box<dyn Error>> {
     let device = open_mouse(1)?;
     if property(&device, 0x12)? != PID || property(&device, 3)? != 1 {
-        return Err("Close iCUE before starting the monitor".into());
+        return Err("Close iCUE before starting M55 Control".into());
     }
     let input = open_mouse(2)?;
-    // Built-in Win32 controls belong to this thread and are destroyed with the parent.
-    unsafe {
-        let window = CreateWindowExW(
-            WS_EX_TOPMOST,
-            w!("STATIC"),
-            w!("M55 Control — Монитор кнопок"),
-            WS_CAPTION | WS_SYSMENU,
-            CW_USEDEFAULT,
-            CW_USEDEFAULT,
-            510,
-            355,
-            null_mut(),
-            null_mut(),
-            null_mut(),
-            null_mut(),
-        );
-        if window.is_null() {
+    let path = profile_path()?;
+    let mut profile = match std::fs::read_to_string(&path) {
+        Ok(value) => Profile::parse(&value)?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            Profile::parse(&format!("00FFFF\n{}", DEFAULTS.join("\n")))?
+        }
+        Err(e) => return Err(e.into()),
+    };
+    let current = property(&device, 0x21)?;
+    let mut index = profile
+        .stages
+        .iter()
+        .position(|s| s.dpi == current)
+        .unwrap_or(0);
+    let window = unsafe {
+        let class = WNDCLASSW {
+            lpfnWndProc: Some(window_proc),
+            lpszClassName: CLASS,
+            hbrBackground: (COLOR_WINDOW + 1) as HBRUSH,
+            hCursor: LoadCursorW(null_mut(), IDC_ARROW),
+            ..Default::default()
+        };
+        if RegisterClassW(&class) == 0 {
             return Err(std::io::Error::last_os_error().into());
         }
-        let result = (|| -> Result<(), Box<dyn Error>> {
-            let mut controls = [null_mut(); 8];
-            for (i, label) in LABELS.iter().enumerate() {
-                let text = wide(&format!("{label}   ·   0"));
-                let control = CreateWindowExW(
-                    0,
-                    w!("BUTTON"),
-                    text.as_ptr(),
-                    WS_CHILD | WS_VISIBLE,
-                    16 + (i as i32 % 2) * 238,
-                    16 + (i as i32 / 2) * 62,
-                    226,
-                    52,
-                    window,
-                    null_mut(),
-                    null_mut(),
-                    null_mut(),
-                );
-                if control.is_null() {
-                    return Err(std::io::Error::last_os_error().into());
-                }
-                SendMessageW(
-                    control,
-                    WM_SETFONT,
-                    GetStockObject(DEFAULT_GUI_FONT) as usize,
-                    1,
-                );
-                controls[i] = control;
-            }
-            let hint = CreateWindowExW(
-                0,
-                w!("STATIC"),
-                w!("Нажимайте кнопки мыши. Число показывает количество нажатий."),
-                WS_CHILD | WS_VISIBLE,
-                16,
-                271,
-                470,
-                32,
-                window,
-                null_mut(),
-                null_mut(),
-                null_mut(),
-            );
-            SendMessageW(
-                hint,
-                WM_SETFONT,
-                GetStockObject(DEFAULT_GUI_FONT) as usize,
-                1,
-            );
+        CreateWindowExW(
+            0,
+            CLASS,
+            w!("M55 Control"),
+            WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX,
+            CW_USEDEFAULT,
+            CW_USEDEFAULT,
+            550,
+            435,
+            null_mut(),
+            null_mut(),
+            null_mut(),
+            null_mut(),
+        )
+    };
+    if window.is_null() {
+        return Err(std::io::Error::last_os_error().into());
+    }
+    let result = (|| -> Result<(), Box<dyn Error>> {
+        let panel = Panel::create(window, &profile)?;
+        unsafe {
             ShowWindow(window, SW_SHOWNORMAL);
+        }
+        let mut lighting_open = false;
+        let session = (|| -> Result<(), Box<dyn Error>> {
+            set_property(&device, 3, 2)?;
+            super::command(&device, &[13, 0, 1])?;
+            lighting_open = true;
             let mut counts = [0u32; 8];
             let mut previous = 0;
             let mut report = [0; REPORT_SIZE];
             let mut msg = MSG::default();
-            let deadline = Instant::now() + Duration::from_secs(120);
-            let session = set_property(&device, 3, 2).and_then(|_| {
-                while Instant::now() < deadline {
-                    while PeekMessageW(&mut msg, null_mut(), 0, 0, PM_REMOVE) != 0 {
-                        TranslateMessage(&msg);
-                        DispatchMessageW(&msg);
+            let mut next_check = Instant::now() + Duration::from_secs(45);
+            let mut changed = true;
+            loop {
+                while unsafe { PeekMessageW(&mut msg, null_mut(), 0, 0, PM_REMOVE) } != 0 {
+                    if msg.message == APPLY {
+                        let settings = panel.settings();
+                        match Profile::parse(&settings) {
+                            Ok(next) => {
+                                std::fs::create_dir_all(path.parent().unwrap())?;
+                                std::fs::write(&path, settings)?;
+                                profile = next;
+                                changed = true;
+                            }
+                            Err(e) => update(panel.status, &e.to_string()),
+                        }
+                    } else {
+                        unsafe {
+                            TranslateMessage(&msg);
+                            DispatchMessageW(&msg);
+                        }
                     }
-                    if IsWindow(window) == 0 {
-                        break;
+                }
+                if unsafe { IsWindow(window) } == 0 {
+                    return Ok(());
+                }
+                if changed {
+                    apply_stage(&device, &profile.stages[index], profile.logo)?;
+                    update(
+                        panel.status,
+                        &format!(
+                            "Stage {} of 5   ·   {} DPI   ·   Press DPI to switch",
+                            index + 1,
+                            profile.stages[index].dpi
+                        ),
+                    );
+                    changed = false;
+                }
+                if Instant::now() >= next_check {
+                    if property(&device, 3)? != 2 {
+                        return Err("Mouse left software mode".into());
                     }
-                    let length = input.read_timeout(&mut report, 40)?;
-                    let Some(state) = button_state(&report[..length]) else {
+                    next_check = Instant::now() + Duration::from_secs(45);
+                }
+                let length = input.read_timeout(&mut report, 50)?;
+                let Some(state) = button_state(&report[..length]) else {
+                    continue;
+                };
+                for (i, &control) in panel.buttons.iter().enumerate() {
+                    let mask = 1 << i;
+                    if (state ^ previous) & mask == 0 {
                         continue;
-                    };
-                    for (i, &control) in controls.iter().enumerate() {
-                        let mask = 1 << i;
-                        if (state ^ previous) & mask == 0 {
-                            continue;
-                        }
-                        let down = state & mask != 0;
-                        if down {
-                            counts[i] += 1;
-                        }
-                        let text = wide(&format!(
-                            "{}   ·   {} {}",
+                    }
+                    let down = state & mask != 0;
+                    if down {
+                        counts[i] += 1;
+                    }
+                    update(
+                        control,
+                        &format!(
+                            "{}    {} {}",
                             LABELS[i],
                             counts[i],
                             if down { "●" } else { "" }
-                        ));
-                        SetWindowTextW(control, text.as_ptr());
-                        SendMessageW(control, BM_SETSTATE, down as usize, 0);
-                    }
-                    previous = state;
+                        ),
+                    );
                 }
-                Ok(())
-            });
-            set_property(&device, 3, 1)?;
-            session
+                if state & !previous & 0x80 != 0 {
+                    index = (index + 1) % profile.stages.len();
+                    changed = true;
+                }
+                previous = state;
+            }
         })();
-        if IsWindow(window) != 0 {
+        if lighting_open {
+            let _ = super::command(&device, &[5, 1, 0]);
+        }
+        set_property(&device, 3, 1)?;
+        session
+    })();
+    if unsafe { IsWindow(window) } != 0 {
+        unsafe {
             DestroyWindow(window);
         }
-        result
+    }
+    result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn profile_requires_five_valid_stages_and_logo_color() {
+        let value = format!("#00FFFF\n{}", DEFAULTS.join("\n"));
+        let profile = Profile::parse(&value).unwrap();
+        assert_eq!(profile.logo, [0, 255, 255]);
+        assert_eq!(profile.stages[2].dpi, 3000);
+        assert_eq!(profile.stages[2].indicator, [0, 255, 0]);
+        assert!(Profile::parse(&value.replace("3000", "99999")).is_err());
+        assert!(Profile::parse(&value.replace("00FFFF", "invalid")).is_err());
+        assert!(Profile::parse(&value.replace("\n9000=FFBF00", "")).is_err());
     }
 }

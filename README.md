@@ -15,9 +15,14 @@ cargo build --release --locked
 .\target\release\m55-control.exe watch
 ```
 
-With iCUE closed, `monitor` opens a native window showing the eight mouse
-buttons and their press counts. Close the window to restore hardware mode.
-The monitor also exits automatically after two minutes.
+With iCUE closed, `monitor` opens the English Windows control panel. It shows
+the eight buttons and their press counts. The DPI button cycles through five
+stages while the window is open. Edit the DPI values and six-digit RGB colors
+and click **Apply & save**. The profile is stored in
+`%LOCALAPPDATA%\M55 Control\profile.txt`.
+
+The panel starts on the stage matching the current DPI, or the first stage
+if there is no match. Close the window to return to hardware mode.
 
 Mode 1 is hardware mode. Mode 2 is software mode. The monitor waits for
 button reports from the mouse's vendor interface. Press Ctrl+C to exit.
@@ -54,8 +59,8 @@ Press the DPI button to advance. The same click limitations as preview apply.
 ## Scope
 
 The M55 reports all four side buttons separately on its second vendor HID
-interface in software mode. The monitor displays these events. Application
-support for those buttons and persistent settings remain open tasks.
+interface in software mode. The monitor displays these events. Support for
+using all four buttons in games remains an open task.
 The utility does not inject input or interact with games.
 
 Protocol reference and button mapping from
