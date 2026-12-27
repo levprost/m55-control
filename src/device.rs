@@ -30,10 +30,6 @@ pub(crate) fn command(device: &HidDevice, payload: &[u8]) -> Result<u16, Box<dyn
     Ok(u16::from_le_bytes([low, high]))
 }
 
-fn read_indicator(device: &HidDevice, id: u8) -> Result<[u8; 3], Box<dyn Error>> {
-    command_value(device, &[2, id])
-}
-
 fn command_value(device: &HidDevice, payload: &[u8]) -> Result<[u8; 3], Box<dyn Error>> {
     // Bragi replies identify the command but not the requested property.
     // Discard pending replies before sending another request on the control interface.
@@ -123,13 +119,25 @@ pub(crate) fn hardware_settings() -> Result<(u16, Side), Box<dyn Error>> {
 }
 
 fn indicator_property(stage: u16) -> Option<u8> {
-    // The hardware stage index is one-based. Each stage has its own RGB property.
+    // The hardware stage index is one-based. Each stage has its own color property.
     (1..=5).contains(&stage).then(|| 0x2f + stage as u8 - 1)
 }
 
+// Hardware stage colors use BGR. Software-mode lighting has a separate layout.
+fn indicator_rgb([blue, green, red]: [u8; 3]) -> [u8; 3] {
+    [red, green, blue]
+}
+
+fn indicator_request(id: u8, [red, green, blue]: [u8; 3]) -> [u8; 6] {
+    [1, id, 0, blue, green, red]
+}
+
+fn read_indicator(mouse: &HidDevice, id: u8) -> Result<[u8; 3], Box<dyn Error>> {
+    Ok(indicator_rgb(command_value(mouse, &[2, id])?))
+}
+
 fn set_indicator(mouse: &HidDevice, property_id: u8, rgb: [u8; 3]) -> Result<(), Box<dyn Error>> {
-    let [red, green, blue] = rgb;
-    command(mouse, &[1, property_id, 0, red, green, blue])?;
+    command(mouse, &indicator_request(property_id, rgb))?;
     Ok(())
 }
 
@@ -222,6 +230,32 @@ mod tests {
         assert_eq!(indicator_property(0), None);
         assert_eq!(indicator_property(6), None);
     }
+
+    #[test]
+    fn writes_hardware_indicator_presets_in_bgr_order() {
+        assert_eq!(
+            indicator_request(0x31, [255, 0, 0]),
+            [1, 0x31, 0, 0, 0, 255]
+        );
+        assert_eq!(
+            indicator_request(0x31, [0, 255, 0]),
+            [1, 0x31, 0, 0, 255, 0]
+        );
+        assert_eq!(
+            indicator_request(0x2f, [0, 0, 255]),
+            [1, 0x2f, 0, 255, 0, 0]
+        );
+    }
+
+    #[test]
+    fn reads_hardware_indicator_as_rgb_and_preserves_rollback_bytes() {
+        assert_eq!(indicator_rgb([0, 0, 255]), [255, 0, 0]);
+        let original = [0x56, 0x34, 0x12];
+        let rgb = indicator_rgb(original);
+        assert_eq!(rgb, [0x12, 0x34, 0x56]);
+        assert_eq!(indicator_request(0x31, rgb)[3..], original);
+    }
+
     #[test]
     fn encodes_two_rgb_zones_by_channel() {
         assert_eq!(
