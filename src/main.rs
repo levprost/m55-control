@@ -22,6 +22,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             select_side(side)?;
         }
         Some("monitor") => ui::run()?,
+        Some("game") => ui::game::run()?,
         Some("watch") => watch(&device::open_mouse(2)?, None, || Ok(()))?,
         Some("cycle") => {
             let mut args = std::env::args().skip(2);
@@ -43,7 +44,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             };
             preview(&[stage(dpi, indicator)?], color(logo)?)?;
         }
-        _ => println!("Usage: m55-control <status|monitor|watch|preview|cycle|side>"),
+        _ => println!("Usage: m55-control <status|monitor|game|watch|preview|cycle|side>"),
     }
     Ok(())
 }

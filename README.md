@@ -12,6 +12,7 @@ Use stable Rust with the Windows MSVC toolchain.
 cargo build --release --locked
 .\target\release\m55-control.exe status
 .\target\release\m55-control.exe monitor
+.\target\release\m55-control.exe game
 .\target\release\m55-control.exe watch
 ```
 
@@ -57,6 +58,16 @@ Press the DPI button to advance. The same click limitations as preview apply.
 ```powershell
 .\target\release\m55-control.exe cycle 00FFFF 800=FF0000 1600=00FF00 3200=0000FF
 ```
+
+## Game test panel
+
+With iCUE and the main monitor closed, run `m55-control.exe game` to open a
+small Windows panel. It reads the current settings on launch. Choose 800 or
+3000 DPI, the active side pair, and the Windows primary button independently.
+The panel keeps the mouse in hardware mode. The DPI buttons set both axes
+without editing the stored stages. Press **Refresh** after using the physical
+DPI button. Closing the panel keeps the last settings. Use Alt+Tab if a
+fullscreen game covers the window.
 
 ## Mouse buttons
 

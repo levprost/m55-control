@@ -63,13 +63,18 @@ pub(crate) enum Side {
     Right,
 }
 
-pub(crate) fn select_side(side: Side) -> Result<(), Box<dyn Error>> {
+const HANDEDNESS: u8 = 0x52;
+
+fn hardware_mouse() -> Result<HidDevice, Box<dyn Error>> {
     let mouse = open_mouse(1)?;
     if property(&mouse, 0x12)? != PID || property(&mouse, 3)? != 1 {
-        return Err("Switch to hardware mode first".into());
+        return Err("Close iCUE and M55 Control monitor first".into());
     }
-    // M55 hardware handedness selects the active side pair.
-    const HANDEDNESS: u8 = 0x52;
+    Ok(mouse)
+}
+
+pub(crate) fn select_side(side: Side) -> Result<(), Box<dyn Error>> {
+    let mouse = hardware_mouse()?;
     let value = match side {
         Side::Left => 0,
         Side::Right => 1,
@@ -85,6 +90,39 @@ pub(crate) fn select_side(side: Side) -> Result<(), Box<dyn Error>> {
         }
     }
     Ok(())
+}
+
+pub(crate) fn hardware_settings() -> Result<(u16, Side), Box<dyn Error>> {
+    let mouse = hardware_mouse()?;
+    let dpi = property(&mouse, 0x21)?;
+    if property(&mouse, 0x22)? != dpi {
+        return Err("X and Y DPI differ".into());
+    }
+    let side = match property(&mouse, HANDEDNESS)? {
+        0 => Side::Left,
+        1 => Side::Right,
+        _ => return Err("Unexpected handedness value".into()),
+    };
+    Ok((dpi, side))
+}
+
+pub(crate) fn hardware_dpi(dpi: u16) -> Result<(), Box<dyn Error>> {
+    let mouse = hardware_mouse()?;
+    let original = [property(&mouse, 0x21)?, property(&mouse, 0x22)?];
+    let result = (|| {
+        for axis in [0x21, 0x22] {
+            set_property(&mouse, axis, dpi)?;
+        }
+        if property(&mouse, 0x21)? != dpi || property(&mouse, 0x22)? != dpi {
+            return Err("DPI readback mismatch".into());
+        }
+        Ok(())
+    })();
+    if result.is_err() {
+        set_property(&mouse, 0x21, original[0])?;
+        set_property(&mouse, 0x22, original[1])?;
+    }
+    result
 }
 
 fn lighting(indicator: [u8; 3], logo: [u8; 3]) -> [u8; 12] {

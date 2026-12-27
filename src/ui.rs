@@ -1,4 +1,5 @@
 //! Native Windows controls and message handling.
+pub(crate) mod game;
 use crate::{
     device::Side,
     primary::Primary,
@@ -39,7 +40,7 @@ fn update(window: HWND, value: &str) {
 
 unsafe extern "system" fn window_proc(window: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     unsafe {
-        if msg == WM_COMMAND && (1..=7).contains(&wp) {
+        if msg == WM_COMMAND && (1..=10).contains(&wp) {
             PostMessageW(window, WM_APP + wp as u32, 0, 0);
             return 0;
         }
@@ -267,7 +268,12 @@ impl Panel {
     }
 }
 
-fn create_window() -> Result<HWND, Box<dyn Error>> {
+fn create_window(
+    title: PCWSTR,
+    width: i32,
+    height: i32,
+    style: u32,
+) -> Result<HWND, Box<dyn Error>> {
     let window = unsafe {
         let class = WNDCLASSW {
             lpfnWndProc: Some(window_proc),
@@ -280,14 +286,14 @@ fn create_window() -> Result<HWND, Box<dyn Error>> {
             return Err(std::io::Error::last_os_error().into());
         }
         CreateWindowExW(
-            0,
+            style,
             CLASS,
-            w!("M55 Control"),
+            title,
             WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX,
             CW_USEDEFAULT,
             CW_USEDEFAULT,
-            550,
-            600,
+            width,
+            height,
             null_mut(),
             null_mut(),
             null_mut(),
@@ -302,7 +308,7 @@ fn create_window() -> Result<HWND, Box<dyn Error>> {
 
 pub(crate) fn run() -> Result<(), Box<dyn Error>> {
     let profile = Profile::load()?;
-    let window = create_window()?;
+    let window = create_window(w!("M55 Control"), 550, 600, 0)?;
     let result = Panel::create(window, &profile).and_then(|mut panel| {
         panel.refresh_primary();
         unsafe {
