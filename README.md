@@ -66,7 +66,10 @@ Raw Input comparison, both left side buttons appeared on the vendor interface
 but did not produce standard mouse button events. Games such as CS2 may miss
 these presses while the panel is open.
 
-Use **Left side** or **Right side** to select the active side pair for games.
+**Enable side selection for games** is off by default, including for older
+profiles. Check it to enable **Left side** and **Right side**. Use **Apply &
+save** to remember the checkbox. Opening the panel or checking the box does
+not change handedness. Only clicking one of the side buttons selects a pair.
 The panel switches to hardware mode, sets the M55 handedness property and
 verifies the device response. The button monitor, custom DPI and lighting
 pause until you select **Resume control**. The two sides share the same

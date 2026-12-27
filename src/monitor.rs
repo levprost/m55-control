@@ -35,6 +35,7 @@ const APPLY: u32 = WM_APP + 1;
 const LEFT_PAIR: u32 = WM_APP + 2;
 const RIGHT_PAIR: u32 = WM_APP + 3;
 const RESUME: u32 = WM_APP + 4;
+const TOGGLE_SIDES: u32 = WM_APP + 5;
 const CLASS: PCWSTR = w!("M55Control");
 
 fn wide(text: &str) -> Vec<u16> {
@@ -55,7 +56,7 @@ fn update(window: HWND, value: &str) {
 
 unsafe extern "system" fn window_proc(window: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     unsafe {
-        if msg == WM_COMMAND && (1..=4).contains(&wp) {
+        if msg == WM_COMMAND && (1..=5).contains(&wp) {
             PostMessageW(window, WM_APP + wp as u32, 0, 0);
             return 0;
         }
@@ -105,6 +106,7 @@ fn control(
 struct Profile {
     stages: [Stage; 5],
     logo: [u8; 3],
+    side_selection: bool,
 }
 
 impl Profile {
@@ -112,13 +114,19 @@ impl Profile {
         let mut lines = value.lines();
         let logo = color(lines.next().ok_or("Missing logo color")?)?;
         let mut stages = Vec::new();
+        let mut side_selection = false;
         for line in lines {
+            if line == "side_selection=on" {
+                side_selection = true;
+                continue;
+            }
             let (dpi, indicator) = line.split_once('=').ok_or("Expected DPI=RRGGBB")?;
             stages.push(stage(dpi, indicator)?);
         }
         Ok(Self {
             stages: stages.try_into().map_err(|_| "Expected five DPI stages")?,
             logo,
+            side_selection,
         })
     }
 }
@@ -137,6 +145,8 @@ struct Panel {
     logo: HWND,
     status: HWND,
     resume: HWND,
+    side_toggle: HWND,
+    sides: [HWND; 2],
 }
 
 impl Panel {
@@ -179,8 +189,15 @@ impl Panel {
             WS_TABSTOP,
             1,
         )?;
-        label("Side buttons for games", [18, 344, 490, 22])?;
-        control(
+        let side_toggle = control(
+            window,
+            w!("BUTTON"),
+            "Enable side selection for games (changes handedness)",
+            [18, 338, 494, 26],
+            WS_TABSTOP | BS_AUTOCHECKBOX as u32,
+            5,
+        )?;
+        let left = control(
             window,
             w!("BUTTON"),
             "Left side",
@@ -188,7 +205,7 @@ impl Panel {
             WS_TABSTOP,
             2,
         )?;
-        control(
+        let right = control(
             window,
             w!("BUTTON"),
             "Right side",
@@ -206,6 +223,9 @@ impl Panel {
         )?;
         unsafe {
             EnableWindow(resume, 0);
+            SendMessageW(side_toggle, BM_SETCHECK, profile.side_selection as usize, 0);
+            EnableWindow(left, profile.side_selection as i32);
+            EnableWindow(right, profile.side_selection as i32);
         }
         let status = label("Connecting...", [18, 416, 494, 55])?;
         Ok(Self {
@@ -214,13 +234,22 @@ impl Panel {
             logo,
             status,
             resume,
+            side_toggle,
+            sides: [left, right],
         })
+    }
+
+    fn side_selection(&self) -> bool {
+        unsafe { SendMessageW(self.side_toggle, BM_GETCHECK, 0, 0) == 1 }
     }
 
     fn settings(&self) -> String {
         let mut value = text(self.logo);
         for (dpi, indicator) in self.fields {
             value.push_str(&format!("\n{}={}", text(dpi), text(indicator)));
+        }
+        if self.side_selection() {
+            value.push_str("\nside_selection=on");
         }
         value
     }
@@ -339,7 +368,21 @@ pub fn run() -> Result<(), Box<dyn Error>> {
         let mut retry_at = Instant::now();
         loop {
             while unsafe { PeekMessageW(&mut msg, null_mut(), 0, 0, PM_REMOVE) } != 0 {
-                if matches!(msg.message, LEFT_PAIR | RIGHT_PAIR) {
+                if msg.message == TOGGLE_SIDES {
+                    let enabled = panel.side_selection();
+                    for side in panel.sides {
+                        unsafe {
+                            EnableWindow(side, enabled as i32);
+                        }
+                    }
+                    if !enabled && hardware_mode {
+                        hardware_mode = false;
+                        retry_at = Instant::now();
+                        unsafe {
+                            EnableWindow(panel.resume, 0);
+                        }
+                    }
+                } else if matches!(msg.message, LEFT_PAIR | RIGHT_PAIR) && panel.side_selection() {
                     connection = None;
                     hardware_mode = true;
                     previous = 0;
@@ -497,6 +540,12 @@ mod tests {
     fn profile_requires_five_valid_stages_and_logo_color() {
         let value = format!("#00FFFF\n{}", DEFAULTS.join("\n"));
         let profile = Profile::parse(&value).unwrap();
+        assert!(!profile.side_selection);
+        assert!(
+            Profile::parse(&format!("{value}\nside_selection=on"))
+                .unwrap()
+                .side_selection
+        );
         assert_eq!(profile.logo, [0, 255, 255]);
         assert_eq!(profile.stages[2].dpi, 3000);
         assert_eq!(profile.stages[2].indicator, [0, 255, 0]);
